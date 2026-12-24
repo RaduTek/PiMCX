@@ -1,0 +1,30 @@
+# Build output
+bin/
+obj/
+Debug/
+Release/
+*.log
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.ncb
+*.sdf
+
+# Keys and certificates: never commit
+*.pfx
+*.p12
+*.pem
+*.key
+*.pvk
+*.snk
+*.cer
+*.crt
+
+# Raw captures: may hold account data; commit only sanitised extracts
+*.pcap
+*.pcapng
+*.etl
+
+Thumbs.db

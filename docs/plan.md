@@ -1,0 +1,40 @@
+# Plan
+
+Native C/C++, not .NET Compact Framework: the decode, overlay, UI plane and audio paths are already
+native in the BSP.
+
+## Milestones
+
+| | Goal | Passes when | State |
+|---|---|---|---|
+| M0 | Reference: SoftSled2 against a Windows 7 PC | Session works, traffic captured | Done 2026-12-24 |
+| M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Next |
+| M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | |
+| M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | |
+| M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | |
+| M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote | |
+| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | |
+| M7 | Finish: reconnect, settings and pairing screen, autostart | | |
+
+Develop on the Pi 3 first; the Pi 1 is the performance target.
+
+## Design
+- **UI:** advertise remote rendering, so the PC sends a scene graph on the `splash` channel
+  (MS-RRSP2). Compose it in software at 1280x720 with dirty rectangles; the ARGB UI plane scales it
+  and blends it over the video.
+- **RDP:** `mstscax` first. Fallback: a small client of our own in `core/` (standard RDP security,
+  static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
+  desktop, so M1's result decides how much of the session code is portable.
+- **Pairing:** our own small SSDP/HTTP/SOAP server.
+- **Media:** RTSP/RTP into `vcmmal`, shown on the video overlay; audio is the master clock.
+
+## Open questions
+- Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
+- Which video codec does Media Center send inside `x-wmf-pf`? The VideoCore decodes WVC1 but
+  not WMV3, so WMV3 would mean no hardware decode. The codec is described in an ASF header that is not
+  visible in the M0 UDP capture.
+- Can the capabilities we advertise make Media Center send H.264 directly?
+- Is software composition fast enough on the Pi 1? Fallbacks: fewer animations, or a 960x540 UI.
+- Which crypto does CE's `wincrypt` provide for the pairing steps?
+
+DRM-protected recordings are out of scope.

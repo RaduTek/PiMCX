@@ -1,0 +1,46 @@
+# PiMCX: Media Center Extender for Windows CE 7 on the Raspberry Pi
+
+## What this project is
+A native C/C++ application that makes a Raspberry Pi running the CEonPi BSP (Windows Embedded
+Compact 7) work as a Windows Media Center Extender: pair with a Windows 7 PC, show the Media Center
+UI, take input from an MCE remote, and play video and audio with VideoCore hardware decode.
+
+It is a separate project from the BSP (`Y:\CEonPi`) and must not need changes to it. It uses the BSP
+only through the driver interfaces copied into `bsp/`. If a driver or header needs a fix, make it
+in CEonPi, test it there, then sync it over.
+
+Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/protocol.md`.
+
+## Layout
+- `core/`: portable code: discovery, pairing, RDP, virtual channels, RTSP/RTP, depacketizing, UI
+  scene. No CE-only or Pi-only calls; everything it needs from the system goes through a small
+  interface that `platform/` implements.
+- `platform/ce/`: the device application: `vcmmal` decode, `vc4disp` video overlay and ARGB UI plane,
+  waveOut, remote and keyboard input.
+- `platform/win32/`: desktop test harness for `core/`, run on the host PC against a real Media Center
+  or recorded data.
+- `bsp/`: copies from CEonPi (MPL 2.0; `mmalwire.h` carries Broadcom's BSD licence). **Never edit
+  here**; run `tools\sync-bsp.ps1`. `bsp/VERSION.txt` names the CEonPi commit.
+- `tests/`: small sanitised test data and tests.
+
+## Toolchains
+- Device: Visual Studio 2008 (in the CEonPi build VM), planned as a Smart Device project against an
+  SDK exported from the RaspiCE OS design, for ARMV6 (Pi 1/Zero) and ARMV7 (Pi 3). Neither the SDK nor
+  the project exists yet.
+- Desktop: Visual Studio 2019 on the host PC.
+- `core/` must compile with both. So no C99 in `.c` files (declarations at the start of a block) and
+  no C++11 (`auto`, lambdas, `nullptr`, range `for`, `<stdint.h>`).
+- The coding agent can build and run the desktop side on the host. It cannot build or run
+  the device side: the user does that and reports results.
+
+## Rules
+- Never commit private keys, certificates with keys, credentials, or raw captures (they can contain
+  account data, host names and addresses). `.gitignore` covers the usual file types; it is
+  not a substitute for looking.
+- **SoftSled2 has no licence file**, so it is a behaviour reference only: do not copy or translate its
+  code. Write from the Microsoft open specifications and our own captures. Check the
+  licence of any other code before using it, and record it.
+- Never claim behaviour that was not verified. State assumptions and say how to test them.
+- Commit only tested code, and only when the user asks.
+- `docs/` describes the current state, not a development log. Progress goes in `docs/plan.md`.
+- Source and build files are plain ASCII with CRLF line endings (`.gitattributes`).

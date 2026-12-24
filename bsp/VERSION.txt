@@ -1,0 +1,2 @@
+Copied from CEonPi by tools\sync-bsp.ps1. Do not edit the files here.
+commit 98350f77c5f7f72b783563981a5c4094136be3d7
