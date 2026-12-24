@@ -1,14 +1,37 @@
 @echo off
 rem Builds and runs the desktop tests with Visual Studio 2019 (host PC).
+rem   run.bat           all tests
+rem   run.bat session   only test_session.cpp; different tests can run at the same time
 setlocal
 call "%ProgramFiles(x86)%\Microsoft Visual Studio\2019\Community\VC\Auxiliary\Build\vcvars32.bat" >nul 2>nul
 if errorlevel 1 exit /b 1
-set OUT=%TEMP%\pimcx-tests
+set CORE=%~dp0..\core
+if "%1"=="" goto all
+call :%1
+exit /b %ERRORLEVEL%
+
+:all
+call :dslr || exit /b 1
+call :pairing || exit /b 1
+call :session || exit /b 1
+exit /b 0
+
+:dslr
+call :test dslr "%CORE%\dslr.cpp"
+exit /b %ERRORLEVEL%
+
+:pairing
+call :test pairing "%CORE%\pairing.cpp" "%CORE%\upnp.cpp" "%CORE%\crypto.cpp" bcrypt.lib
+exit /b %ERRORLEVEL%
+
+:session
+call :test session "%CORE%\session.cpp" "%CORE%\splash.cpp" "%CORE%\dslr.cpp"
+exit /b %ERRORLEVEL%
+
+:test
+set OUT=%TEMP%\pimcx-tests\%1
 if not exist "%OUT%" mkdir "%OUT%"
-cl /nologo /W4 /WX /EHsc /Fo"%OUT%\\" /Fe"%OUT%\test_dslr.exe" "%~dp0test_dslr.cpp" "%~dp0..\core\dslr.cpp"
+cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_%1.exe" "%~dp0test_%1.cpp" %2 %3 %4 %5
 if errorlevel 1 exit /b 1
-"%OUT%\test_dslr.exe"
-if errorlevel 1 exit /b 1
-cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_pairing.exe" "%~dp0test_pairing.cpp" "%~dp0..\core\pairing.cpp" "%~dp0..\core\upnp.cpp" "%~dp0..\core\crypto.cpp" bcrypt.lib
-if errorlevel 1 exit /b 1
-"%OUT%\test_pairing.exe"
+"%OUT%\test_%1.exe"
+exit /b %ERRORLEVEL%

@@ -1,0 +1,298 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// session.cpp - control channels of a Media Center session, see session.h
+//
+#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <string.h>
+#include "session.h"
+
+using std::string;
+
+const char * const SESSION_CHANNEL_NAMES[CHANNEL_COUNT] = { "McxSess", "devcaps", "avctrl", "splash" };
+
+const char SESSION_DEFAULT_CAPS[] =
+    "2DA,ANI,AUD,AUR,BIG,EXT,H10,MUT,PHO,POP,REM,RUI,SCR,SDN,VID,VOL,WID,ZOM";
+
+#define MAX_LOG_BYTES       48
+#define E_INVALID_REQUEST   0x80004007u     // [MS-DMCT] 2.2.1.1.2
+#define E_INVALID_STREAM    0x800DFF01u
+
+static const struct {
+    DslrGuid id;
+    int service;
+    const char *name;
+} s_classes[] = {
+    { { 0xA30DC60E, 0x1E2C, 0x44F2, { 0xBF, 0xD1, 0x17, 0xE5, 0x1C, 0x0C, 0xDF, 0x19 } }, 1, "session" },
+    { { 0xEF22F459, 0x6B7E, 0x48BA, { 0x88, 0x38, 0xE2, 0xBE, 0xF8, 0x21, 0xDF, 0x3C } }, 2, "capabilities" },
+    { { 0x077BFD3A, 0x7028, 0x4913, { 0xBD, 0x14, 0x53, 0x96, 0x3D, 0xC3, 0x77, 0x54 } }, 2, "media properties" },
+    { { 0x18C7C708, 0xC529, 0x4639, { 0xA8, 0x46, 0x58, 0x47, 0xF3, 0x1B, 0x1E, 0x83 } }, 3, "media control" }
+};
+
+static string Number(unsigned long v)
+{
+    char text[16];
+
+    sprintf(text, "%lu", v);
+    return text;
+}
+
+static string Hex(unsigned long v)
+{
+    char text[16];
+
+    sprintf(text, "0x%08lX", v);
+    return text;
+}
+
+static string Param(unsigned long v)
+{
+    unsigned char b[4];
+
+    DslrPut32(b, v);
+    return string((const char *)b, 4);
+}
+
+static bool Arg(const DslrMessage &m, size_t index, unsigned long *v)
+{
+    const unsigned char *p = m.args + index * 4;
+
+    if (m.argsSize < (index + 1) * 4) return false;
+    *v = ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) | ((unsigned long)p[2] << 8) | p[3];
+    return true;
+}
+
+Session::Session()
+    : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535)
+{
+}
+
+void Session::Init(SessionHost *host, const SessionSettings &settings)
+{
+    int i;
+
+    m_host = host;
+    m_settings = settings;
+    m_heartbeats = 0;
+    for (i = 0; i < CHANNEL_COUNT; i++) m_services[i].clear();
+}
+
+bool Session::HasCap(const char *name) const
+{
+    return strlen(name) == 3 && ("," + m_settings.caps + ",").find(string(",") + name + ",") != string::npos;
+}
+
+void Session::Reply(int channel, const DslrMessage &m, unsigned long result, const string &params)
+{
+    string out(DSLR_RESULT_SIZE + params.size(), '\0');
+
+    if (m.call != DSLR_REQUEST) return;
+    DslrBuildReply(m.requestHandle, result, (const unsigned char *)params.data(), params.size(),
+        (unsigned char *)&out[0], out.size());
+    m_host->SendReply(channel, out);
+}
+
+void Session::Unknown(int channel, const DslrMessage &m)
+{
+    string text = string(SESSION_CHANNEL_NAMES[channel]) + ": unknown call: service " + Number(m.serviceHandle) +
+        " function " + Number(m.functionHandle) + ", " + Number((unsigned long)m.argsSize) + " bytes:";
+    char byte[8];
+    size_t i;
+
+    for (i = 0; i < m.argsSize && i < MAX_LOG_BYTES; i++) {
+        sprintf(byte, " %02X", m.args[i]);
+        text += byte;
+    }
+    m_host->OnLog(text);
+    Reply(channel, m, DSLR_E_INVALIDFUNCTION, "");
+}
+
+void Session::Receive(int channel, const unsigned char *data, size_t size)
+{
+    DslrMessage m;
+    size_t pos = 0, n;
+
+    while (pos < size && (n = DslrParse(data + pos, size - pos, &m)) != 0) {
+        if (m.call != DSLR_RESPONSE) Request(channel, m);
+        pos += n;
+    }
+    // One stray byte at the end is normal: strings are padded to even sizes
+    if (pos == 0 || size - pos > 1)
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": " + Number((unsigned long)(size - pos)) +
+            " bytes are not a DSLR message");
+}
+
+void Session::Request(int channel, const DslrMessage &m)
+{
+    std::map<unsigned long, int>::iterator it;
+    DslrGuid cls, svc;
+    unsigned long handle;
+    size_t i;
+
+    if (DslrIsCreateService(&m, &cls, &svc, &handle)) {
+        for (i = 0; i < sizeof(s_classes) / sizeof(s_classes[0]); i++) {
+            const DslrGuid &c = s_classes[i].id;
+            if (c.data1 == cls.data1 && c.data2 == cls.data2 && c.data3 == cls.data3 &&
+                memcmp(c.data4, cls.data4, sizeof(c.data4)) == 0) break;
+        }
+        // Unknown services are accepted too: the PC gives up on the channel otherwise
+        bool known = i < sizeof(s_classes) / sizeof(s_classes[0]);
+        m_services[channel][handle] = known ? s_classes[i].service : SERVICE_UNKNOWN;
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": service " + Number(handle) + " = " +
+            (known ? string(s_classes[i].name) : "unknown class " + Hex(cls.data1)));
+        Reply(channel, m, DSLR_S_OK, "");
+        return;
+    }
+    if (DslrIsDeleteService(&m, &handle)) {
+        m_services[channel].erase(handle);
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": service " + Number(handle) + " deleted");
+        Reply(channel, m, DSLR_S_OK, "");
+        return;
+    }
+    it = m_services[channel].find(m.serviceHandle);
+    switch (it == m_services[channel].end() ? (int)SERVICE_UNKNOWN : it->second) {
+    case SERVICE_SESSION:    SessionCall(channel, m); break;
+    case SERVICE_PROPERTIES: PropertyCall(channel, m); break;
+    case SERVICE_MEDIA:      MediaCall(channel, m); break;
+    default:                 Unknown(channel, m); break;
+    }
+}
+
+// Media Center numbers Heartbeat 1 and ShellIsActive 2; the specification has
+// them the other way round
+void Session::SessionCall(int channel, const DslrMessage &m)
+{
+    unsigned long a = 0, b = 0;
+
+    switch (m.functionHandle) {
+    case 0:     // ShellDisconnect
+        Arg(m, 0, &a);
+        Reply(channel, m, DSLR_S_OK, "");
+        m_host->OnShellDisconnect(a);
+        break;
+    case 1:     // Heartbeat, every 5 s
+        m_heartbeats++;
+        Reply(channel, m, DSLR_S_OK, "");
+        break;
+    case 2:     // ShellIsActive
+        Reply(channel, m, DSLR_S_OK, "");
+        m_host->OnShellActive();
+        break;
+    case 3:     // GetQWaveSinkInfo: not running, default port
+        Reply(channel, m, DSLR_S_OK, Param(0) + Param(2177));
+        break;
+    case 4:     // not in the specification: Media Center's keyboard shortcuts
+        Arg(m, 1, &a);
+        Arg(m, 2, &b);
+        m_host->OnLog("McxSess: shortcut table, " + Number(a) + " commands, " + Number(b) + " key codes");
+        Reply(channel, m, DSLR_S_OK, "");
+        break;
+    default:
+        Unknown(channel, m);
+        break;
+    }
+}
+
+void Session::PropertyCall(int channel, const DslrMessage &m)
+{
+    char name[64];
+    string text, id;
+    unsigned long v = 0;
+    bool known = true;
+    size_t pos;
+
+    if (m.functionHandle != 0 && m.functionHandle != 2 && m.functionHandle != 3) {
+        Unknown(channel, m);
+        return;
+    }
+    if (!DslrGetPropertyName(&m, name, sizeof(name))) {
+        Unknown(channel, m);
+        return;
+    }
+    id = name;
+    switch (m.functionHandle) {
+    case 0:     // GetStringProperty
+        if (channel == CHANNEL_DEVCAPS && id == "NAM") text = "McxClient";      // required value
+        else if (channel == CHANNEL_DEVCAPS && id == "XTY") text = "PiMCX";
+        else if (channel == CHANNEL_DEVCAPS && id == "PBV") text = "1";
+        else if (channel == CHANNEL_DEVCAPS && id == "PRT") text = "rtsp-rtp-udp:*:audio/mpeg:DLNA.ORG_PN=MP3";
+        else if (channel == CHANNEL_MEDIA && id == "XspHostAddress") text = m_settings.hostAddress;
+        else known = false;
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": get " + id + (known ? " = " + text : " (unknown)"));
+        Reply(channel, m, known ? DSLR_S_OK : DSLR_S_FALSE, Param((unsigned long)text.size()) + text);
+        break;
+    case 2:     // GetDWORDProperty
+        if (channel == CHANNEL_DEVCAPS && id.size() == 3) v = HasCap(name) ? 1 : 0;
+        else if (channel == CHANNEL_MEDIA && id == "IsMuted") v = m_muted;
+        else if (channel == CHANNEL_MEDIA && id == "Volume") v = m_volume;
+        else if (channel == CHANNEL_MEDIA && id == "WmvTrickModesSupported") v = 0;
+        else known = false;
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": get " + id +
+            (known ? " = " + Number(v) : string(" (unknown)")));
+        Reply(channel, m, known ? DSLR_S_OK : DSLR_S_FALSE, Param(v));
+        break;
+    case 3:     // SetDWORDProperty: the value follows the name, which need not be aligned
+        pos = 4 + id.size();
+        if (m.argsSize < pos + 4) {
+            Unknown(channel, m);
+            return;
+        }
+        v = ((unsigned long)m.args[pos] << 24) | ((unsigned long)m.args[pos + 1] << 16) |
+            ((unsigned long)m.args[pos + 2] << 8) | m.args[pos + 3];
+        if (channel == CHANNEL_MEDIA && id == "IsMuted") m_muted = v;
+        else if (channel == CHANNEL_MEDIA && id == "Volume") m_volume = v;
+        else known = false;
+        m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": set " + id + " = " + Number(v) +
+            (known ? "" : " (unknown)"));
+        Reply(channel, m, known ? DSLR_S_OK : DSLR_S_FALSE, "");
+        break;
+    }
+}
+
+// [MS-DMCT] functions. Until there is a player (M6), OpenMedia fails, so that
+// Media Center reports an error instead of waiting for a picture.
+void Session::MediaCall(int channel, const DslrMessage &m)
+{
+    char url[1024];
+    unsigned long size = 0;
+
+    switch (m.functionHandle) {
+    case 0:     // OpenMedia: URL, surface, timeout
+        if (!DslrGetPropertyName(&m, url, sizeof(url))) {
+            Unknown(channel, m);
+            return;
+        }
+        size = (unsigned long)(m.argsSize - 4 - strlen(url));
+        m_host->OnLog("avctrl: OpenMedia " + string(url) + " (+" + Number(size) + " bytes), refused: no player yet");
+        Reply(channel, m, E_INVALID_STREAM, "");
+        break;
+    case 1:     // CloseMedia
+        m_host->OnLog("avctrl: CloseMedia");
+        Reply(channel, m, DSLR_S_OK, "");
+        break;
+    case 2:     // Start
+    case 3:     // Pause
+        m_host->OnLog(m.functionHandle == 2 ? "avctrl: Start" : "avctrl: Pause");
+        Reply(channel, m, E_INVALID_REQUEST, "");
+        break;
+    case 5:     // GetDuration
+    case 6:     // GetPosition
+        m_host->OnLog(m.functionHandle == 5 ? "avctrl: GetDuration" : "avctrl: GetPosition");
+        Reply(channel, m, DSLR_S_OK, string(8, '\0'));
+        break;
+    case 8:     // RegisterMediaEventCallback: returns a cookie
+        m_host->OnLog("avctrl: RegisterMediaEventCallback");
+        Reply(channel, m, DSLR_S_OK, Param(1));
+        break;
+    case 9:     // UnRegisterMediaEventCallback
+        m_host->OnLog("avctrl: UnRegisterMediaEventCallback");
+        Reply(channel, m, DSLR_S_OK, "");
+        break;
+    default:
+        Unknown(channel, m);
+        break;
+    }
+}

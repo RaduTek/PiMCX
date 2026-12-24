@@ -2,15 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// m1rdp.cpp - M1 test: can CE's RDP control hold a Media Center session?
+// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3)
 //
 // Hosts mstscax.dll, connects to the PC's extender port with the credentials
-// from m1rdp.ini, opens the extender's virtual channels and logs everything
-// that happens to the window and to m1rdp.log (both files next to the exe).
-//
-// It answers what Media Center needs to start its shell: service creation, the
-// session service and the capability queries. Every other call gets "unknown
-// function". See README.md for how to run it and read the log.
+// from m1rdp.ini and opens the extender's virtual channels. core/session
+// answers the control channels, core/splash follows the scene data; nothing
+// is drawn from it yet. Logs to the window and to m1rdp.log and records the
+// scene data in m1rdp.splash (all files next to the exe). See README.md.
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include <windows.h>
@@ -21,49 +19,33 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
-#include "../../../core/dslr.h"
+#include "../../../core/session.h"
+#include "../../../core/splash.h"
 
 #define WM_APP_SEND         (WM_APP + 1)    // lParam: SENDITEM *
 #define WM_APP_ENDED        (WM_APP + 2)    // the control has disconnected
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
+#define TIMER_HELLO         3
+#define HELLO_MS            10000           // see TIMER_HELLO
 #define ALIVE_MS            5000
 #define CLOSE_TIMEOUT_MS    5000
 #define MAX_LOG_LINES       500             // in the window
-#define MAX_MESSAGES_LOGGED 200             // per channel; then only counted
-#define DUMP_BYTES          96              // of each message
+#define MAX_RECORD_BYTES    (64 * 1024 * 1024)
 
-#define MAX_REPLY_PARAMS    64
 
 #define PDU_HEADER_SIZE     8
 #define PDU_FLAGS           0x13            // first | last | show protocol
-
-// Class ID of the session service on McxSess ([MS-DSMN])
-static const DslrGuid s_sessionClass =
-    { 0xA30DC60E, 0x1E2C, 0x44F2, { 0xBF, 0xD1, 0x17, 0xE5, 0x1C, 0x0C, 0xDF, 0x19 } };
-
-// Class ID of the property bag, as created on devcaps ([MS-DSPA])
-static const DslrGuid s_propertyClass =
-    { 0xEF22F459, 0x6B7E, 0x48BA, { 0x88, 0x38, 0xE2, 0xBE, 0xF8, 0x21, 0xDF, 0x3C } };
-
-static const WCHAR * const s_channels[] = { L"McxSess", L"devcaps", L"avctrl", L"splash" };
-#define CHANNEL_COUNT       (sizeof(s_channels) / sizeof(s_channels[0]))
-#define CHANNEL_DEVCAPS     1
-#define CHANNEL_SPLASH      3
 
 typedef struct {
     DWORD received;
     DWORD bytes;
     DWORD sent;
-    DWORD calls;                    // calls beyond CreateService/DeleteService
-    DWORD sessionHandle;            // the session service, 0 = none
-    DWORD propertyHandle;           // the property bag, 0 = none
 } CHANNELSTATE;
 
 typedef struct {
     int channel;
-    size_t size;
-    BYTE data[PDU_HEADER_SIZE + DSLR_RESULT_SIZE + MAX_REPLY_PARAMS];
+    std::string data;
 } SENDITEM;
 
 static HWND s_hMain, s_hView, s_hList;
@@ -75,9 +57,10 @@ static CHANNELSTATE s_state[CHANNEL_COUNT];
 static WCHAR s_host[128], s_user[128], s_domain[128], s_password[256];
 static int s_port = 3390, s_width = 1280, s_height = 720;
 static BOOL s_fWrap = TRUE;
-// Capabilities answered with 1 ([MS-DSPA] 2.2.1.3.1.2); all others are 0.
-// GDI without RUI: Media Center draws through RDP itself.
-static char s_caps[256] = "AUD,AUR,EXT,GDI,H10,HTM,MUT,PHO,POP,REM,SDN,VID,VOL,W32,WID";
+static char s_caps[256];             // "" = SESSION_DEFAULT_CAPS
+static BOOL s_fRecord = TRUE;
+static FILE *s_record;              // scene data, for platform/win32/splashdump
+static DWORD s_recorded;
 
 static IUnknown *s_pControl;
 static IMsRdpClient *s_pClient;
@@ -127,23 +110,6 @@ static BOOL LogHr(const char *what, HRESULT hr)
     return SUCCEEDED(hr);
 }
 
-static void LogDump(const BYTE *p, size_t size)
-{
-    char line[80];
-    size_t i, k, n;
-
-    if (size > DUMP_BYTES) size = DUMP_BYTES;
-    for (i = 0; i < size; i += 16) {
-        n = 0;
-        for (k = i; k < i + 16 && k < size; k++) n += sprintf(line + n, "%02X ", p[k]);
-        for (; k < i + 16; k++) n += sprintf(line + n, "   ");
-        for (k = i; k < i + 16 && k < size; k++)
-            line[n++] = (p[k] >= 0x20 && p[k] < 0x7F) ? (char)p[k] : '.';
-        line[n] = 0;
-        Log("    %04X  %s", (unsigned)i, line);
-    }
-}
-
 //------------------------------------------------------------------------------
 // Settings: name=value lines
 
@@ -179,6 +145,7 @@ static void Setting(const char *name, const char *value)
         strncpy(s_caps, value, sizeof(s_caps) - 1);
         s_caps[sizeof(s_caps) - 1] = 0;
     }
+    else if (_stricmp(name, "Record") == 0) s_fRecord = atoi(value) != 0;
     else Log("m1rdp.ini: unknown setting \"%.32s\" ignored", name);
 }
 
@@ -219,6 +186,7 @@ static BOOL ReadSettings(void)
     }
     Log("host %ls port %d, %dx%d, wrap %d (password not logged)", s_host, s_port,
         s_width, s_height, s_fWrap);
+    if (s_caps[0] == 0) strcpy(s_caps, SESSION_DEFAULT_CAPS);
     Log("capabilities: %s", s_caps);
     return TRUE;
 }
@@ -226,229 +194,122 @@ static BOOL ReadSettings(void)
 //------------------------------------------------------------------------------
 // Channels
 
-// Queues a reply. It is sent from the message loop, not from inside the
-// control's event.
-static void QueueReply(int channel, DWORD requestHandle, DWORD result, const BYTE *params,
-    size_t paramsSize)
+// Queues data. It is sent from the message loop, not from inside the control's
+// event.
+static void QueueSend(int channel, const std::string &data)
 {
-    SENDITEM *p = (SENDITEM *)LocalAlloc(LPTR, sizeof(SENDITEM));
-    BYTE *out;
+    SENDITEM *p = new SENDITEM;
 
-    if (p == NULL) return;
     p->channel = channel;
-    out = p->data;
-    if (paramsSize > MAX_REPLY_PARAMS) paramsSize = 0;
-    if (s_fWrap) {
+    if (s_fWrap && channel != CHANNEL_SPLASH) {
         // CHANNEL_PDU_HEADER, little-endian: message length, flags
-        out[0] = (BYTE)(DSLR_RESULT_SIZE + paramsSize);
-        out[4] = PDU_FLAGS;
-        out += PDU_HEADER_SIZE;
+        p->data.assign(PDU_HEADER_SIZE, 0);
+        p->data[0] = (char)data.size();
+        p->data[1] = (char)(data.size() >> 8);
+        p->data[4] = PDU_FLAGS;
     }
-    out += DslrBuildReply(requestHandle, result, params, paramsSize, out,
-        DSLR_RESULT_SIZE + MAX_REPLY_PARAMS);
-    p->size = out - p->data;
-    if (!PostMessage(s_hMain, WM_APP_SEND, 0, (LPARAM)p)) LocalFree(p);
-}
-
-static void QueueResult(int channel, DWORD requestHandle, DWORD result)
-{
-    QueueReply(channel, requestHandle, result, NULL, 0);
-}
-
-static BOOL HasCap(const char *name)
-{
-    size_t n = strlen(name);
-    const char *p = s_caps;
-
-    while (*p != 0) {
-        while (*p == ',' || *p == ' ') p++;
-        if (n != 0 && _strnicmp(p, name, n) == 0 && (p[n] == ',' || p[n] == ' ' || p[n] == 0)) return TRUE;
-        p += strcspn(p, ", ");
-    }
-    return FALSE;
-}
-
-// The property bag's functions: GetStringProperty 0, GetDWORDProperty 2.
-// An unknown property is S_FALSE with an empty value.
-static void PropertyCall(int channel, const DslrMessage *m)
-{
-    BYTE params[MAX_REPLY_PARAMS];
-    char name[32];
-    const char *text = NULL;
-    size_t n;
-    BOOL f;
-
-    if ((m->functionHandle != 0 && m->functionHandle != 2) ||
-        !DslrGetPropertyName(m, name, sizeof(name))) {
-        QueueResult(channel, m->requestHandle, DSLR_E_INVALIDFUNCTION);
-        return;
-    }
-    if (m->functionHandle == 2) {
-        // Only capabilities: three letters, on devcaps
-        if (channel != CHANNEL_DEVCAPS || strlen(name) != 3) {
-            Log("  number %s: unknown", name);
-            DslrPut32(params, 0);
-            QueueReply(channel, m->requestHandle, DSLR_S_FALSE, params, 4);
-            return;
-        }
-        f = HasCap(name);
-        Log("  capability %s = %d", name, f);
-        DslrPut32(params, f ? 1 : 0);
-        QueueReply(channel, m->requestHandle, DSLR_S_OK, params, 4);
-        return;
-    }
-    if (channel == CHANNEL_DEVCAPS) {
-        if (strcmp(name, "NAM") == 0) text = "McxClient";       // required value
-        else if (strcmp(name, "XTY") == 0) text = "PiMCX";
-        else if (strcmp(name, "PBV") == 0) text = "1";
-        else if (strcmp(name, "PRT") == 0) text = "rtsp-rtp-udp:*:audio/mpeg:DLNA.ORG_PN=MP3";
-    }
-    Log("  string %s = %s", name, text != NULL ? text : "(unknown)");
-    n = (text != NULL) ? strlen(text) : 0;
-    DslrPut32(params, (unsigned long)n);
-    if (n != 0) memcpy(params + 4, text, n);
-    QueueReply(channel, m->requestHandle, text != NULL ? DSLR_S_OK : DSLR_S_FALSE, params, 4 + n);
-}
-
-static BOOL SameGuid(const DslrGuid *a, const DslrGuid *b)
-{
-    return a->data1 == b->data1 && a->data2 == b->data2 && a->data3 == b->data3 &&
-        memcmp(a->data4, b->data4, sizeof(a->data4)) == 0;
-}
-
-static unsigned long ArgU32(const DslrMessage *m)
-{
-    if (m->argsSize < 4) return 0;
-    return ((unsigned long)m->args[0] << 24) | ((unsigned long)m->args[1] << 16) |
-        ((unsigned long)m->args[2] << 8) | m->args[3];
-}
-
-// [MS-DSMN] functions. Media Center numbers Heartbeat 1 and ShellIsActive 2;
-// the specification has them the other way round.
-static void SessionCall(int channel, const DslrMessage *m)
-{
-    BYTE params[8];
-
-    switch (m->functionHandle) {
-    case 0:
-        Log("*** ShellDisconnect: reason %lu (2 = initialization error, 15 = closed by the user)",
-            ArgU32(m));
-        break;
-    case 1:     // Heartbeat, every 5 s
-        break;
-    case 2:
-        Log("*** ShellIsActive: Media Center's shell is running");
-        break;
-    case 3:     // GetQWaveSinkInfo: not running, default port
-        DslrPut32(params, 0);
-        DslrPut32(params + 4, 2177);
-        QueueReply(channel, m->requestHandle, DSLR_S_OK, params, 8);
-        return;
-    case 4:     // not in the specification; Media Center sends a table
-        break;
-    default:
-        QueueResult(channel, m->requestHandle, DSLR_E_INVALIDFUNCTION);
-        return;
-    }
-    QueueResult(channel, m->requestHandle, DSLR_S_OK);
+    p->data += data;
+    if (!PostMessage(s_hMain, WM_APP_SEND, 0, (LPARAM)p)) delete p;
 }
 
 static void SendQueued(SENDITEM *p)
 {
+    WCHAR channel[16];
     BSTR name, data;
     HRESULT hr = E_OUTOFMEMORY;
 
     if (s_pClient != NULL) {
-        name = SysAllocString(s_channels[p->channel]);
-        data = SysAllocStringByteLen((const char *)p->data, (UINT)p->size);
+        MultiByteToWideChar(CP_ACP, 0, SESSION_CHANNEL_NAMES[p->channel], -1, channel, 16);
+        name = SysAllocString(channel);
+        data = SysAllocStringByteLen(p->data.data(), (UINT)p->data.size());
         if (name != NULL && data != NULL) hr = s_pClient->SendOnVirtualChannel(name, data);
         SysFreeString(name);
         SysFreeString(data);
         if (SUCCEEDED(hr)) s_state[p->channel].sent++;
-        Log("%ls: reply sent, %u bytes, hr=0x%08lX", s_channels[p->channel],
-            (unsigned)p->size, hr);
+        else Log("ERROR %s: sending %u bytes: hr=0x%08lX", SESSION_CHANNEL_NAMES[p->channel],
+            (unsigned)p->data.size(), hr);
     }
-    LocalFree(p);
+    delete p;
 }
 
-static void HandleMessage(int channel, const DslrMessage *m, BOOL fLog)
+class CHost : public SessionHost, public SplashHost
 {
-    CHANNELSTATE *st = &s_state[channel];
-    DslrGuid cls, svc;
-    unsigned long handle;
+public:
+    void SendReply(int channel, const std::string &data) { QueueSend(channel, data); }
+    void OnShellActive() { Log("*** ShellIsActive: Media Center's shell is running"); }
+    void OnShellDisconnect(unsigned long reason)
+    {
+        Log("*** ShellDisconnect: reason %lu (2 = initialization error, 15 = closed by the user)", reason);
+    }
+    void OnLog(const std::string &text) { Log("%s", text.c_str()); }
+    void SendSplash(const std::string &data) { QueueSend(CHANNEL_SPLASH, data); }
+    void OnSplashLog(const std::string &text) { Log("splash: %s", text.c_str()); }
+};
 
-    if (DslrIsCreateService(m, &cls, &svc, &handle)) {
-        if (fLog) {
-            Log("  CreateService fn=%lu handle=%lu class={%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-                m->functionHandle, handle, cls.data1, cls.data2, cls.data3, cls.data4[0],
-                cls.data4[1], cls.data4[2], cls.data4[3], cls.data4[4], cls.data4[5],
-                cls.data4[6], cls.data4[7]);
+static CHost s_sessionHost;
+static Session s_session;
+static Splash s_splash;
+
+static void StartSession(void)
+{
+    SessionSettings settings;
+    char host[128];
+
+    WideCharToMultiByte(CP_ACP, 0, s_host, -1, host, sizeof(host), NULL, NULL);
+    settings.hostAddress = host;
+    settings.caps = s_caps;
+    s_session.Init(&s_sessionHost, settings);
+    s_splash.Init(&s_sessionHost, s_session.HasCap("BIG"));
+}
+
+// Records: milliseconds and size (4 bytes each, little-endian), data
+static void Record(const BYTE *p, DWORD size)
+{
+    WCHAR path[MAX_PATH];
+    DWORD header[2];
+
+    if (!s_fRecord) return;
+    if (s_record == NULL) {
+        ExePath(L"m1rdp.splash", path);
+        s_record = _wfopen(path, L"wb");
+        if (s_record == NULL) {
+            Log("ERROR cannot write m1rdp.splash");
+            s_fRecord = FALSE;
+            return;
         }
-        if (SameGuid(&cls, &s_sessionClass)) st->sessionHandle = handle;
-        if (SameGuid(&cls, &s_propertyClass)) st->propertyHandle = handle;
-        QueueResult(channel, m->requestHandle, DSLR_S_OK);
-        return;
     }
-    if (DslrIsDeleteService(m, &handle)) {
-        if (fLog) Log("  DeleteService fn=%lu handle=%lu", m->functionHandle, handle);
-        if (handle == st->sessionHandle) st->sessionHandle = 0;
-        if (handle == st->propertyHandle) st->propertyHandle = 0;
-        QueueResult(channel, m->requestHandle, DSLR_S_OK);
-        return;
+    header[0] = GetTickCount() - s_startTick;
+    header[1] = size;
+    if (fwrite(header, 1, 8, s_record) != 8 || fwrite(p, 1, size, s_record) != size ||
+        (s_recorded += 8 + size) > MAX_RECORD_BYTES) {
+        Log("recording stopped after %lu bytes", s_recorded);
+        s_fRecord = FALSE;
     }
-    if (m->call == DSLR_RESPONSE) {
-        if (fLog) Log("  response to request %lu", m->requestHandle);
-        return;
-    }
-
-    if (st->calls++ == 0) Log("*** %ls: first real call: the PC accepted our reply", s_channels[channel]);
-    if (fLog) {
-        Log("  %s service=%lu fn=%lu request=%lu args=%u bytes",
-            m->call == DSLR_ONEWAY ? "event" : "call", m->serviceHandle, m->functionHandle,
-            m->requestHandle, (unsigned)m->argsSize);
-    }
-    if (m->call != DSLR_REQUEST) return;
-
-    if (m->serviceHandle != 0 && m->serviceHandle == st->sessionHandle) SessionCall(channel, m);
-    else if (m->serviceHandle != 0 && m->serviceHandle == st->propertyHandle) PropertyCall(channel, m);
-    else QueueResult(channel, m->requestHandle, DSLR_E_INVALIDFUNCTION);
 }
 
 static void ChannelData(BSTR name, BSTR data)
 {
     const BYTE *p = (const BYTE *)data;
-    size_t size = SysStringByteLen(data), pos = 0, n;
-    CHANNELSTATE *st;
-    DslrMessage m;
-    BOOL fLog;
+    size_t size = SysStringByteLen(data);
+    char channel[16];
     int i;
 
-    for (i = 0; i < CHANNEL_COUNT; i++) {
-        if (name != NULL && _wcsicmp(name, s_channels[i]) == 0) break;
-    }
+    channel[0] = 0;
+    if (name != NULL) WideCharToMultiByte(CP_ACP, 0, name, -1, channel, sizeof(channel), NULL, NULL);
+    channel[15] = 0;
+    for (i = 0; i < CHANNEL_COUNT; i++) if (_stricmp(channel, SESSION_CHANNEL_NAMES[i]) == 0) break;
     if (i == CHANNEL_COUNT) {
-        Log("data on unknown channel %ls, %u bytes", name != NULL ? name : L"?", (unsigned)size);
+        Log("data on unknown channel %s, %u bytes", channel, (unsigned)size);
         return;
     }
-    st = &s_state[i];
-    if (st->received == 0) Log("*** first data on %ls", s_channels[i]);
-    st->received++;
-    st->bytes += (DWORD)size;
-    fLog = st->received <= MAX_MESSAGES_LOGGED;
-    if (fLog) {
-        Log("%ls: received %u bytes", s_channels[i], (unsigned)size);
-        LogDump(p, size);
-        if (st->received == MAX_MESSAGES_LOGGED)
-            Log("%ls: further messages are only counted", s_channels[i]);
+    if (s_state[i].received++ == 0) Log("*** first data on %s", channel);
+    s_state[i].bytes += (DWORD)size;
+    if (i == CHANNEL_SPLASH) {
+        Record(p, (DWORD)size);
+        s_splash.Receive(p, size);
+    } else {
+        s_session.Receive(i, p, size);
     }
-    if (i == CHANNEL_SPLASH) return;        // rendering protocol, not DSLR
-
-    while (pos < size && (n = DslrParse(p + pos, size - pos, &m)) != 0) {
-        HandleMessage(i, &m, fLog);
-        pos += n;
-    }
-    if (pos == 0) Log("%ls: NOT a DSLR message", s_channels[i]);
-    else if (size - pos > 1) Log("%ls: %u bytes left over", s_channels[i], (unsigned)(size - pos));
 }
 
 //------------------------------------------------------------------------------
@@ -530,6 +391,7 @@ public:
         case 2:
             s_connectedTick = GetTickCount();
             Log("*** OnConnected");
+            if (s_session.HasCap("RUI")) SetTimer(s_hMain, TIMER_HELLO, HELLO_MS, NULL);
             break;
         case 4:
             Disconnected(ArgLong(p, 0));
@@ -780,12 +642,14 @@ static BOOL Connect(void)
     WCHAR channels[128];
     BSTR b;
     HRESULT hr;
-    int i;
+    int i, n;
 
+    StartSession();
     channels[0] = 0;
     for (i = 0; i < CHANNEL_COUNT; i++) {
         if (i != 0) wcscat(channels, L",");
-        wcscat(channels, s_channels[i]);
+        n = (int)wcslen(channels);
+        MultiByteToWideChar(CP_ACP, 0, SESSION_CHANNEL_NAMES[i], -1, channels + n, 128 - n);
     }
 
     if (!PutString("Server", &IMsTscAx::put_Server, s_host)) return FALSE;
@@ -841,14 +705,20 @@ static BOOL Connect(void)
 
 static void LogSummary(void)
 {
+    Splash::Counts::const_iterator it;
     int i;
 
     Log("---- summary ----");
     for (i = 0; i < CHANNEL_COUNT; i++) {
-        Log("%ls: %lu messages, %lu bytes received; %lu replies sent; %lu calls after CreateService",
-            s_channels[i], s_state[i].received, s_state[i].bytes, s_state[i].sent, s_state[i].calls);
+        Log("%s: %lu messages, %lu bytes received; %lu sent", SESSION_CHANNEL_NAMES[i],
+            s_state[i].received, s_state[i].bytes, s_state[i].sent);
     }
-    Log("M1 requests on devcaps: %s", s_state[CHANNEL_DEVCAPS].received != 0 ? "YES" : "NO");
+    Log("scene: %lu buffers, %lu messages, %u objects; heartbeats: %lu", s_splash.Buffers(),
+        s_splash.Messages(), (unsigned)s_splash.Objects(), s_session.Heartbeats());
+    for (it = s_splash.MessageCounts().begin(); it != s_splash.MessageCounts().end(); ++it)
+        Log("  %6lu x %s %ld", it->second, it->first.first.c_str(), it->first.second);
+    Log("M3 scene data: %s", s_splash.Connected() && s_splash.Messages() != 0 ? "YES" : "NO");
+    if (s_record != NULL) fflush(s_record);
     FlushFileBuffers(s_hLog);
 }
 
@@ -891,10 +761,19 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         if (wParam == TIMER_CLOSE) {
             Log("no OnDisconnected within %d ms, closing anyway", CLOSE_TIMEOUT_MS);
             DestroyWindow(hWnd);
+        } else if (wParam == TIMER_HELLO) {
+            // Normally the PC speaks first on splash and we answer. If it
+            // waits for us, as the specification says, start ourselves.
+            KillTimer(hWnd, TIMER_HELLO);
+            if (s_state[CHANNEL_SPLASH].received == 0) {
+                Log("nothing on splash yet, sending our handshake first");
+                s_splash.SayHello();
+            }
         } else if (s_connectedTick != 0) {
-            Log("connected for %lu s; messages: %lu %lu %lu %lu",
-                (GetTickCount() - s_connectedTick) / 1000, s_state[0].received,
-                s_state[1].received, s_state[2].received, s_state[3].received);
+            Log("connected for %lu s; heartbeats %lu; scene: %lu KB, %lu messages, %u objects, %u KB of data",
+                (GetTickCount() - s_connectedTick) / 1000, s_session.Heartbeats(),
+                s_state[CHANNEL_SPLASH].bytes / 1024, s_splash.Messages(), (unsigned)s_splash.Objects(),
+                (unsigned)(s_splash.DataBytes() / 1024));
             FlushFileBuffers(s_hLog);
         }
         return 0;
@@ -915,6 +794,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_DESTROY:
         KillTimer(hWnd, TIMER_ALIVE);
         KillTimer(hWnd, TIMER_CLOSE);
+        KillTimer(hWnd, TIMER_HELLO);
         DestroyControl();
         PostQuitMessage(0);
         return 0;
@@ -936,7 +816,7 @@ static BOOL CreateWindows(HINSTANCE hInst)
     if (!RegisterClass(&wc)) return FALSE;
 
     SystemParametersInfo(SPI_GETWORKAREA, 0, &rc, 0);
-    s_hMain = CreateWindow(wc.lpszClassName, L"PiMCX M1: RDP control test",
+    s_hMain = CreateWindow(wc.lpszClassName, L"PiMCX: session test",
         WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, rc.left, rc.top, rc.right - rc.left,
         rc.bottom - rc.top, NULL, NULL, hInst, NULL);
     if (s_hMain == NULL) return FALSE;
@@ -974,6 +854,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         }
         CoUninitialize();
     }
+    if (s_record != NULL) fclose(s_record);
     if (s_hLog != INVALID_HANDLE_VALUE) CloseHandle(s_hLog);
     return 0;
 }

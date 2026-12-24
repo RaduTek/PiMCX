@@ -1,0 +1,417 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// splash.cpp - rendering command stream, see splash.h
+//
+#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <algorithm>
+#include <string.h>
+#include "splash.h"
+
+using std::string;
+
+#define PIPE_VERSION        0x00010006u
+#define PIPE_MAGIC          0x19740721u
+#define SERVER_INFO_SIZE    36
+#define MAX_PREAMBLE        256
+#define MAX_BUFFER          (32u * 1024 * 1024)     // larger means that we lost track
+#define MAX_DEPTH           8                       // batches and constructors in each other
+#define MESSAGE_HEADER      12                      // size, number, subject
+
+#define COMMAND_BUFFER      1
+#define COMMAND_SHUTDOWN    2
+#define FLAG_BATCH          1
+
+#define CLASS_PREFIX        "Splash::Rendering::"
+
+// Objects that are created by a message to another object instead of the broker:
+// class and number of the message, position of the new ID, class of the new object
+static const struct {
+    const char *name;
+    long first, last;
+    size_t position;
+    const char *created;
+} s_factories[] = {
+    { CLASS_PREFIX "AnimationManager", 3, 10, 16, CLASS_PREFIX "Animation" },
+    { CLASS_PREFIX "Xenon::XeDevice", 5, 5, 12, CLASS_PREFIX "SurfacePool" },
+    { CLASS_PREFIX "Xenon::XeDevice", 7, 7, 20, CLASS_PREFIX "VideoPool" },
+    { CLASS_PREFIX "Xenon::XeDevice", 9, 9, 12, CLASS_PREFIX "Gradient" },
+    { CLASS_PREFIX "SurfacePool", 1, 1, 12, CLASS_PREFIX "Surface" },
+    { CLASS_PREFIX "VideoPool", 1, 1, 12, CLASS_PREFIX "Surface" },
+    { CLASS_PREFIX "Xenon::XAudSoundDevice", 0, 0, 12, CLASS_PREFIX "Sound" },
+    { CLASS_PREFIX "Xenon::XAudSoundDevice", 1, 1, 12, CLASS_PREFIX "SoundBuffer" }
+};
+
+// Handshake and framing are always big-endian
+static unsigned long Get32(const char *data)
+{
+    const unsigned char *p = (const unsigned char *)data;
+
+    return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) | ((unsigned long)p[2] << 8) | p[3];
+}
+
+static string Put32(unsigned long v)
+{
+    string s;
+
+    s += (char)(v >> 24);
+    s += (char)(v >> 16);
+    s += (char)(v >> 8);
+    s += (char)v;
+    return s;
+}
+
+static string Hex(unsigned long v)
+{
+    char text[16];
+
+    sprintf(text, "0x%08lX", v);
+    return text;
+}
+
+static string Number(long v)
+{
+    char text[16];
+
+    sprintf(text, "%ld", v);
+    return text;
+}
+
+Splash::Splash()
+    : m_host(NULL)
+{
+    Init(NULL, true);
+}
+
+void Splash::Init(SplashHost *host, bool bigEndian)
+{
+    m_host = host;
+    m_big = bigEndian;
+    m_hello = false;
+    m_state = HANDSHAKE;
+    m_in.erase();
+    m_pos = 0;
+    m_context = m_broker = 0;
+    m_bufferId = m_bufferFlags = m_bufferSize = 0;
+    m_buffers = m_messages = 0;
+    m_dataBytes = 0;
+    m_classes.clear();
+    m_objects.clear();
+    m_data.clear();
+    m_owners.clear();
+    m_counts.clear();
+}
+
+unsigned long Splash::Get(const char *data) const
+{
+    const unsigned char *p = (const unsigned char *)data;
+
+    if (m_big) return Get32(data);
+    return ((unsigned long)p[3] << 24) | ((unsigned long)p[2] << 16) | ((unsigned long)p[1] << 8) | p[0];
+}
+
+unsigned long Splash::Get16(const char *data) const
+{
+    const unsigned char *p = (const unsigned char *)data;
+
+    return m_big ? ((unsigned long)p[0] << 8) | p[1] : ((unsigned long)p[1] << 8) | p[0];
+}
+
+void Splash::Fail(const string &reason)
+{
+    if (m_state == FAILED) return;
+    m_state = FAILED;
+    m_in.erase();
+    m_pos = 0;
+    m_host->OnSplashLog("ERROR " + reason + "; ignoring the rest");
+}
+
+void Splash::SayHello()
+{
+    if (m_hello) return;
+    m_hello = true;
+    m_host->SendSplash(Put32(MESSAGE_HEADER) + Put32(PIPE_VERSION) + Put32(PIPE_MAGIC));
+}
+
+void Splash::Receive(const unsigned char *data, size_t size)
+{
+    if (size == 0 || m_state == FAILED || m_state == CLOSED) return;
+    SayHello();
+    m_in.append((const char *)data, size);
+    while (Step()) {}
+    if (m_pos != 0) {
+        m_in.erase(0, m_pos);
+        m_pos = 0;
+    }
+}
+
+// Handles the next part of the input; false if it is not complete yet
+bool Splash::Step()
+{
+    size_t left = m_in.size() - m_pos, at;
+    const char *p = m_in.data() + m_pos;
+    unsigned long command;
+
+    switch (m_state) {
+    case HANDSHAKE:
+        // Media Center sends 8 undocumented bytes before its information
+        at = m_in.find(Put32(PIPE_VERSION) + Put32(PIPE_MAGIC), m_pos);
+        if (at == string::npos) {
+            if (left > MAX_PREAMBLE) Fail("no handshake from the PC");
+            return false;
+        }
+        if (at < m_pos + 4) {
+            Fail("incomplete handshake");
+            return false;
+        }
+        at -= 4;
+        p = m_in.data() + at;
+        if (m_in.size() - at < SERVER_INFO_SIZE || m_in.size() - at < Get32(p)) return false;
+        if (Get32(p) < SERVER_INFO_SIZE || Get32(p) > MAX_PREAMBLE) {
+            Fail("handshake of unexpected size");
+            return false;
+        }
+        m_context = Get32(p + 16);
+        m_broker = Get32(p + 32);
+        m_classes[m_broker] = "Broker";
+        m_host->OnSplashLog("handshake complete after " + Number((long)(at - m_pos)) +
+            " other bytes; context " + Number((long)m_context) + ", broker " + Hex(m_broker));
+        m_pos = at + Get32(p);
+        m_state = COMMAND;
+        return true;
+
+    case COMMAND:
+        if (left < 4) return false;
+        command = Get32(p);
+        m_pos += 4;
+        if (command == COMMAND_SHUTDOWN) {
+            m_host->OnSplashLog("the PC has shut down the stream");
+            m_state = CLOSED;
+            return false;
+        }
+        if (command != COMMAND_BUFFER) {
+            Fail("unknown command " + Hex(command));
+            return false;
+        }
+        m_state = BUFFER;
+        return true;
+
+    case BUFFER:
+        if (left < 20) return false;
+        m_bufferId = Get32(p + 8);
+        m_bufferFlags = Get32(p + 12);
+        m_bufferSize = Get32(p + 16);
+        m_pos += 20;
+        if (m_bufferSize > MAX_BUFFER) {
+            Fail("buffer of " + Hex(m_bufferSize) + " bytes");
+            return false;
+        }
+        m_state = PAYLOAD;
+        return true;
+
+    case PAYLOAD:
+        if (left < m_bufferSize) return false;
+        {
+            string data(p, m_bufferSize);
+            m_pos += m_bufferSize;
+            m_state = COMMAND;
+            m_buffers++;
+            Payload(data);
+        }
+        return m_state == COMMAND;
+
+    default:
+        return false;
+    }
+}
+
+void Splash::Payload(const string &data)
+{
+    if (m_bufferId != 0) {
+        string &old = m_data[m_bufferId];
+        m_dataBytes = m_dataBytes - old.size() + data.size();
+        old = data;
+    } else if ((m_bufferFlags & FLAG_BATCH) != 0) {
+        Batch(data, 0);
+    } else {
+        Message(data.data(), data.size(), 0);
+    }
+}
+
+// Offsets are from the start of the buffer
+bool Splash::Batch(const string &data, int depth)
+{
+    std::map<unsigned long, string>::const_iterator it;
+    size_t pos, next, end;
+    unsigned long before;
+
+    if (depth > MAX_DEPTH || data.size() < 8) {
+        Fail("malformed batch");
+        return false;
+    }
+    before = Get32(data.data());
+    if (before != 0) {
+        // A data buffer that is a batch itself comes first
+        it = m_data.find(before);
+        if (it == m_data.end()) m_host->OnSplashLog("batch refers to unknown buffer " + Hex(before));
+        else {
+            string first = it->second;          // the batch may destroy the buffer
+            if (!Batch(first, depth + 1)) return false;
+            Consumed(before);
+        }
+    }
+    for (pos = Get32(data.data() + 4); pos != 0; pos = next) {
+        if (pos < 8 || pos > data.size() || data.size() - pos < 4) {
+            Fail("batch entry outside of the buffer");
+            return false;
+        }
+        next = Get32(data.data() + pos);
+        end = next != 0 ? next : data.size();
+        if (end < pos + 4 || end > data.size()) {
+            Fail("batch entry of negative size");
+            return false;
+        }
+        if (!Message(data.data() + pos + 4, end - pos - 4, depth)) return false;
+    }
+    return true;
+}
+
+// The data that a BLOBREF (size, offset; 2 bytes each) at pos refers to
+bool Splash::Blob(const char *p, size_t size, size_t pos, string *blob)
+{
+    size_t length, offset;
+
+    if (size < pos + 4) return false;
+    length = Get16(p + pos);
+    offset = Get16(p + pos + 2);
+    if (offset > size || length > size - offset) return false;
+    blob->assign(p + offset, length);
+    return true;
+}
+
+bool Splash::Message(const char *p, size_t size, int depth)
+{
+    std::map<unsigned long, unsigned long>::const_iterator object;
+    std::map<unsigned long, string>::iterator found;
+    unsigned long subject, id;
+    string name, blob;
+    size_t i;
+    long number;
+    bool ok = true;
+
+    if (depth > MAX_DEPTH || size < MESSAGE_HEADER || Get(p) < MESSAGE_HEADER || Get(p) > size) {
+        Fail("malformed message");
+        return false;
+    }
+    size = Get(p);              // entries are padded
+    number = (long)Get(p + 4);
+    subject = Get(p + 8);
+    m_messages++;
+
+    // The subject is an object, or a class for its static messages
+    object = m_objects.find(subject);
+    found = m_classes.find(object != m_objects.end() ? object->second : subject);
+    if (found != m_classes.end()) name = found->second;
+    else if (m_data.count(subject) != 0) name = "DataBuffer";
+    else name = "?";
+    if (m_counts[std::make_pair(name, number)]++ == 0)
+        m_host->OnSplashLog("first " + name + " " + Number(number) + ", " + Number((long)size) + " bytes");
+
+    if (subject == m_broker) {
+        switch (number) {
+        case 0:     // DestroyObject
+            if (size < 16) { ok = false; break; }
+            id = Get(p + 12);
+            m_objects.erase(id);
+            DropData(id);
+            break;
+        case 1:     // CreateObject: class, ID, constructor (a message to the new object)
+            if (size < 24 || !Blob(p, size, 20, &blob)) { ok = false; break; }
+            m_objects[Get(p + 16)] = Get(p + 12);
+            if (!blob.empty() && !Message(blob.data(), blob.size(), depth + 1)) return false;
+            break;
+        case 2:     // CreateClass: name (UTF-16), ID
+            if (size < 20 || !Blob(p, size, 12, &blob)) { ok = false; break; }
+            name.erase();
+            for (i = 0; i + 1 < blob.size(); i += 2) {
+                id = Get16(blob.data() + i);
+                if (id != 0) name += id < 0x7F ? (char)id : '?';
+            }
+            m_classes[Get(p + 16)] = name;
+            m_host->OnSplashLog("class " + Hex(Get(p + 16)) + " = " + name);
+            break;
+        }
+    } else if (number == 2 && name.size() >= 9 && name.compare(name.size() - 9, 9, "::Context") == 0) {
+        // ForwardMessage: the PC waits for its own message to come back
+        if (size < 20 || !Blob(p, size, 16, &blob)) ok = false;
+        else SendBuffer(Get(p + 12), blob);
+    } else if (name == "DataBuffer" && number == 0) {
+        // RegisterOwner: object, context
+        if (size < 20) ok = false;
+        else m_owners[subject] = std::make_pair(Get(p + 12), Get(p + 16));
+    } else if (name == CLASS_PREFIX "Rasterizer" && number == 0) {
+        // LoadRawImage: surface, buffer. The picture belongs into the surface (M4).
+        if (size < 20) ok = false;
+        else Consumed(Get(p + 16));
+    } else if (name == CLASS_PREFIX "SoundBuffer" && number == 0) {
+        // LoadSoundData: buffer (M5)
+        if (size < 16) ok = false;
+        else Consumed(Get(p + 12));
+    } else {
+        for (i = 0; i < sizeof(s_factories) / sizeof(s_factories[0]) && ok; i++) {
+            if (name != s_factories[i].name || number < s_factories[i].first || number > s_factories[i].last) continue;
+            if (size < s_factories[i].position + 4) ok = false;
+            else m_objects[Get(p + s_factories[i].position)] = ClassId(s_factories[i].created);
+        }
+    }
+    if (!ok) Fail("malformed " + name + " " + Number(number));
+    return ok;
+}
+
+// ID of a class that the PC has named; 0 (no class) if it has not
+unsigned long Splash::ClassId(const char *name) const
+{
+    std::map<unsigned long, string>::const_iterator it;
+
+    for (it = m_classes.begin(); it != m_classes.end(); ++it) if (it->second == name) return it->first;
+    return 0;
+}
+
+void Splash::DropData(unsigned long buffer)
+{
+    std::map<unsigned long, string>::iterator it = m_data.find(buffer);
+
+    m_owners.erase(buffer);
+    if (it == m_data.end()) return;
+    m_dataBytes -= it->second.size();
+    m_data.erase(it);
+}
+
+// The contents of a data buffer have been used: frees it and tells its owner
+// (LocalDataBufferCallback_OnComplete), which can then free its copy
+void Splash::Consumed(unsigned long buffer)
+{
+    std::map<unsigned long, std::pair<unsigned long, unsigned long> >::iterator it = m_owners.find(buffer);
+
+    if (it != m_owners.end())
+        SendBuffer(it->second.second, Put(MESSAGE_HEADER + 4) + Put(0) + Put(it->second.first) + Put(buffer));
+    DropData(buffer);
+}
+
+// 4 bytes in the messages' byte order
+string Splash::Put(unsigned long v) const
+{
+    string s = Put32(v);
+
+    if (!m_big) std::reverse(s.begin(), s.end());
+    return s;
+}
+
+void Splash::SendBuffer(unsigned long context, const string &message)
+{
+    m_host->SendSplash(Put32(COMMAND_BUFFER) + Put32(m_context) + Put32(context) + Put32(0) + Put32(0) +
+        Put32((unsigned long)message.size()) + message);
+}

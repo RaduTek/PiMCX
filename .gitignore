@@ -32,5 +32,6 @@ Release/
 *.pcap
 *.pcapng
 *.etl
+*.splash
 
 Thumbs.db

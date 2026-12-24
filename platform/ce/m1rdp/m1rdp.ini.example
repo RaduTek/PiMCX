@@ -1,4 +1,5 @@
-; Copy to m1rdp.ini next to m1rdp.exe on the device and fill in the values.
+; m2pair writes m1rdp.ini with Host, User, Password and Port. To fill it in by
+; hand, copy this file to m1rdp.ini next to m1rdp.exe on the device.
 ; Never commit the filled-in file.
 Host=
 User=
@@ -8,5 +9,8 @@ Width=1280
 Height=720
 ; 1 = put a channel header in front of our replies (what SoftSled2 does)
 Wrap=1
-; Capabilities to answer with "yes"; leave out for the built-in list
-;Caps=GDI,REM,WID
+; 0 = do not record the scene data in m1rdp.splash
+Record=1
+; Capabilities to answer with "yes"; leave out for the built-in list, which asks
+; for scene data (RUI). With this one Media Center draws through RDP instead:
+;Caps=AUD,AUR,EXT,GDI,H10,HTM,MUT,PHO,POP,REM,SDN,VID,VOL,W32,WID

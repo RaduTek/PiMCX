@@ -10,7 +10,7 @@ native in the BSP.
 | M0 | Reference: SoftSled2 against a Windows 7 PC | Session works, traffic captured | Done 2026-12-24 |
 | M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Done 2026-12-24 on the Pi 3 with `platform/ce/m1rdp`: UI drawn through RDP (GDI mode), mouse and keyboard work, 202 s until closed by the user |
 | M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | Done 2026-12-24 on the Pi 3 with `platform/ce/m2pair`: found, paired, and `m1rdp` held a session with the received credentials until it was closed from Media Center (396 s) |
-| M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | |
+| M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote | |
 | M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | |
@@ -31,6 +31,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - **Media:** RTSP/RTP into `vcmmal`, shown on the video overlay; audio is the master clock.
 
 ## Open questions
+- Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
 - Which video codec does Media Center send inside `x-wmf-pf`? The VideoCore decodes WVC1 but
   not WMV3, so WMV3 would mean no hardware decode. The codec is described in an ASF header that is not

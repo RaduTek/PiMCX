@@ -24,7 +24,9 @@ Confirmed with `m1rdp` on the Pi:
   asks for each capability with GetDWORDProperty (function 2) and a three-letter name.
 - On `McxSess`, Heartbeat is function 1 (every 5 s, 4-byte screensaver flag) and ShellIsActive is
   function 2 (once, no arguments); MS-DSMN has the two numbers the other way round.
-- `McxSess` gets a call that MS-DSMN does not describe: function 4, 1240 bytes of arguments.
+- `McxSess` gets a call that MS-DSMN does not describe: function 4, 1240 bytes of arguments. According to
+  SoftSled2 it is Media Center's shortcut table: version, 76 commands, 155 key codes, then a pair (command,
+  number of codes) for each command and all codes. The size fits.
 - With every capability query and function 4 refused, the PC sends ShellDisconnect with reason 2
   (initialization error) about 6 s after connecting. With both answered, the shell starts and the
   session stays up.
@@ -33,10 +35,28 @@ Confirmed with `m1rdp` on the Pi:
   started.
 - Starting media makes the PC create three services on `avctrl` (classes `18C7C708-C529-4639-A846-5847F31B1E83`,
   `077BFD3A-7028-4913-BD14-53963DC37754`, `B707AF79-CA99-42D1-8C60-469FE112001E`) and call function 0 of the
-  second with the string `XspHostAddress`. `m1rdp` answered "unknown function"; the PC then made no further
+  second (the media properties of MS-DSPA) with the string `XspHostAddress`, the PC's own address. `m1rdp` answered "unknown function"; the PC then made no further
   media calls.
 
 Session service on `McxSess` (MS-DSMN): class ID `a30dc60e-1e2c-44f2-bfd1-17e51c0cdf19`.
+
+## Scene data (MS-RRSP2 on `splash`)
+Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
+- The PC sends 8 undocumented bytes, the client answers with its handshake, then the PC sends its own. The
+  specification has the client speak first.
+- Handshake and framing are big-endian, and so are the messages with `BIG`=1. `BIG`=0 is untested.
+- Batch offsets count from the start of the buffer, BLOBREF offsets from the start of the message.
+- Class names are UTF-16: `Splash::Messaging::Context`, `Splash::Rendering::Visual`,
+  `Splash::Rendering::Xenon::XeDevice` and so on; 26 classes at the start. A constructor in CreateObject is a
+  complete message to the new object.
+- Context_ForwardMessage has to be answered by sending the enclosed message back (about 1.4 per second).
+- Animations, surface and video pools, gradients, surfaces, sounds and sound buffers are not created by the
+  broker but by messages to the animation manager, device, pool or sound device.
+- Pictures (32-bit ARGB, Rasterizer_LoadRawImage) and sounds arrive in data buffers. The PC registers an owner
+  for each, just before its only use, and waits for LocalDataBufferCallback_OnComplete: without it, it did
+  not free any of 294 buffers; with it, it destroyed all 90 of the next run. Batches in data buffers (predicates) have no owner and are used once.
+- The start and some menus took 20 MB in 50 s, nearly all of it pictures.
+- `SOU`=0 does not stop the PC from creating UI sounds on this channel.
 
 ## Pairing
 The extender shows a PIN that the user types in Media Center, Settings > Extenders. The PC finds the

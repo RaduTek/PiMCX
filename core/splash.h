@@ -1,0 +1,83 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// splash.h - the stream of rendering commands on the splash channel
+// ([MS-RRSP2]): handshake, framing, objects and the replies that keep it going
+//
+// Drawing is not done here yet (M4): messages are only counted by class.
+//
+#ifndef PIMCX_SPLASH_H
+#define PIMCX_SPLASH_H
+
+#include <stddef.h>
+#include <map>
+#include <string>
+#include <utility>
+
+class SplashHost
+{
+public:
+    virtual ~SplashHost() {}
+    virtual void SendSplash(const std::string &data) = 0;
+    virtual void OnSplashLog(const std::string &text) = 0;
+};
+
+class Splash
+{
+public:
+    // Messages by class name and number
+    typedef std::map<std::pair<std::string, long>, unsigned long> Counts;
+
+    Splash();
+    // bigEndian: byte order of the messages, as announced with capability BIG
+    void Init(SplashHost *host, bool bigEndian);
+    // The client's half of the handshake; later calls do nothing. Receive does
+    // it when the PC speaks first, as Media Center does with BIG=1.
+    void SayHello();
+    // Any piece of the stream. After an error the rest is ignored.
+    void Receive(const unsigned char *data, size_t size);
+
+    bool Connected() const { return m_state >= COMMAND && m_state != FAILED; }
+    bool HasFailed() const { return m_state == FAILED; }
+    unsigned long Buffers() const { return m_buffers; }
+    unsigned long Messages() const { return m_messages; }
+    size_t Objects() const { return m_objects.size(); }
+    size_t DataBytes() const { return m_dataBytes; }    // held in data buffers
+    const Counts &MessageCounts() const { return m_counts; }
+
+private:
+    enum State { HANDSHAKE, COMMAND, BUFFER, PAYLOAD, CLOSED, FAILED };
+
+    bool Step();
+    void Fail(const std::string &reason);
+    void Payload(const std::string &data);
+    bool Batch(const std::string &data, int depth);
+    bool Message(const char *p, size_t size, int depth);
+    bool Blob(const char *p, size_t size, size_t pos, std::string *blob);
+    unsigned long Get(const char *p) const;         // in the messages' byte order
+    unsigned long Get16(const char *p) const;
+    std::string Put(unsigned long v) const;
+    unsigned long ClassId(const char *name) const;
+    void Consumed(unsigned long buffer);
+    void DropData(unsigned long buffer);
+    void SendBuffer(unsigned long context, const std::string &message);
+
+    SplashHost *m_host;
+    bool m_big, m_hello;
+    State m_state;
+    std::string m_in;
+    size_t m_pos;                                   // consumed part of m_in
+    unsigned long m_context, m_broker;              // ours; the broker class
+    unsigned long m_bufferId, m_bufferFlags, m_bufferSize;
+    unsigned long m_buffers, m_messages;
+    size_t m_dataBytes;
+    std::map<unsigned long, std::string> m_classes; // name by ID
+    std::map<unsigned long, unsigned long> m_objects;   // class by ID
+    std::map<unsigned long, std::string> m_data;    // data buffers by ID
+    // Who wants to know when a data buffer is not needed any more: object, context
+    std::map<unsigned long, std::pair<unsigned long, unsigned long> > m_owners;
+    Counts m_counts;
+};
+
+#endif
