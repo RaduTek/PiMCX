@@ -16,6 +16,7 @@ call :pairing || exit /b 1
 call :session || exit /b 1
 call :scene || exit /b 1
 call :sounds || exit /b 1
+call :rtsp || exit /b 1
 exit /b 0
 
 :dslr
@@ -36,6 +37,10 @@ exit /b %ERRORLEVEL%
 
 :sounds
 call :test sounds "%CORE%\sounds.cpp" "%CORE%\remote.cpp" "%CORE%\splash.cpp"
+exit /b %ERRORLEVEL%
+
+:rtsp
+call :test rtsp "%CORE%\rtsp.cpp" "%CORE%\..\platform\shared\mediaprobe.cpp" ws2_32.lib
 exit /b %ERRORLEVEL%
 
 :test

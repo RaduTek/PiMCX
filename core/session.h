@@ -36,6 +36,11 @@ public:
     // reason: [MS-DSMN] 2.2.1.1; 2 = initialization error, 15 = closed by the user
     virtual void OnShellDisconnect(unsigned long reason) = 0;
     virtual void OnLog(const std::string &text) = 0;
+    // The PC wants to play something and waits for the answer. True: the host
+    // calls OpenMediaDone later. False: refused.
+    virtual bool OnOpenMedia(const std::string &) { return false; }
+    // The PC has closed the medium, or OpenMedia is not waited for any more
+    virtual void OnCloseMedia() {}
 };
 
 class Session
@@ -45,6 +50,7 @@ public:
     void Init(SessionHost *host, const SessionSettings &settings);
     // Data that arrived on one of the control channels (not CHANNEL_SPLASH)
     void Receive(int channel, const unsigned char *data, size_t size);
+    void OpenMediaDone(bool ok);            // does nothing if nobody waits
     bool HasCap(const char *name) const;
     unsigned long Heartbeats() const { return m_heartbeats; }
 
@@ -63,6 +69,8 @@ private:
     SessionSettings m_settings;
     std::map<unsigned long, int> m_services[CHANNEL_COUNT];     // by service handle
     unsigned long m_heartbeats, m_muted, m_volume;
+    bool m_opening;                         // OpenMedia has not been answered
+    DslrMessage m_open;                     // the call; its arguments are not valid any more
 };
 
 #endif

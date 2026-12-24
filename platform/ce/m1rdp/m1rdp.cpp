@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3 to M5)
+// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3 to M6)
 //
 // Hosts mstscax.dll, connects to the PC's extender port with the credentials
 // from m1rdp.ini and opens the extender's virtual channels. core/session
@@ -30,12 +30,14 @@
 #include "../remoteinput.h"
 #include "../soundout.h"
 #include "../uiplane.h"
+#include "../../shared/mediaprobe.h"
 
 #define WM_APP_SEND         (WM_APP + 1)    // lParam: SENDITEM *
 #define WM_APP_ENDED        (WM_APP + 2)    // the control has disconnected
 #define WM_APP_PING         (WM_APP + 4)    // lParam: GetTickCount, from KeysThread
 #define WM_APP_LOG          (WM_APP + 3)    // lParam: std::string *, from another thread
 #define WM_APP_REMOTE       (WM_APP + 5)    // see remoteinput.h
+#define WM_APP_PROBED       (WM_APP + 6)    // from s_probe: OpenMedia can be answered
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
 #define TIMER_HELLO         3
@@ -260,7 +262,10 @@ static void SendQueued(SENDITEM *p)
     delete p;
 }
 
-class CHost : public SessionHost, public SplashHost
+static MediaProbe s_probe;
+static LONG s_probeNumber;          // changes only while no probe runs
+
+class CHost : public SessionHost, public SplashHost, public MediaProbeHost
 {
 public:
     void SendReply(int channel, const std::string &data) { QueueSend(channel, data); }
@@ -270,6 +275,21 @@ public:
         Log("*** ShellDisconnect: reason %lu (2 = initialization error, 15 = closed by the user)", reason);
     }
     void OnLog(const std::string &text) { Log("%s", text.c_str()); }
+    // Until there is a player: ask the PC what it would send, then refuse
+    bool OnOpenMedia(const std::string &url)
+    {
+        s_probe.Stop();
+        s_probeNumber++;
+        return s_probe.Start(url, this);
+    }
+    void OnCloseMedia() { s_probe.Stop(); }
+    // These two come from the probe's thread
+    void OnProbeLog(const std::string &text)
+    {
+        std::string *p = new std::string("media: " + text);
+        if (!PostMessage(s_hMain, WM_APP_LOG, 0, (LPARAM)p)) delete p;
+    }
+    void OnProbeDone(bool described) { PostMessage(s_hMain, WM_APP_PROBED, described, s_probeNumber); }
     void SendSplash(const std::string &data) { QueueSend(CHANNEL_SPLASH, data); }
     // Comes from the drawing thread, which must not wait for the window
     void OnSplashLog(const std::string &text)
@@ -470,6 +490,7 @@ static void Disconnected(LONG reason)
         s_plane.Stop();
     }
     s_soundOut.Stop();
+    s_probe.Stop();
     PostMessage(s_hMain, WM_APP_ENDED, 0, 0);
 }
 
@@ -1132,6 +1153,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         delete (std::string *)lParam;
         return 0;
 
+    case WM_APP_PROBED:
+        if (lParam == s_probeNumber) s_session.OpenMediaDone(false);
+        return 0;
+
     case WM_APP_REMOTE:
         RemoteMessage(wParam, lParam);
         return 0;
@@ -1197,6 +1222,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         s_remote.Stop();
         s_plane.Stop();
         s_soundOut.Stop();
+        s_probe.Stop();
         DestroyControl();
         PostQuitMessage(0);
         return 0;

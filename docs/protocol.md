@@ -121,13 +121,46 @@ SoftSled2's own CA: its root certificate installed on the PC, and the PC's `Mcx2
 with SoftSled2's patched version. Pairing with an unmodified PC has not been demonstrated.
 
 ## Playback
-- Media URL: `rtsp://<host>:554/McxDMS/<hostname>/?mediaid=<guid>`
-- Sequence: OpenMedia, DESCRIBE (SDP), SETUP for audio and video over UDP, PLAY, then RTP (AVPF).
-- Video: `x-wmf-pf` payload. The codec inside is unknown (see the open questions in `plan.md`).
-- Audio: WMA, `wma/1000/2`, 44100 Hz, 16 bit, 192 kbps, block size 4459.
-- Each stream has a companion retransmission (RTX) payload.
+From the M0 captures (SoftSled2 as the extender, a WVC1 `.wmv` file):
+- URL in OpenMedia: `rtsp://<PC>/McxDMS/<extender user>-<PC>/?mediaid=<guid>`, on port 554. The server is Windows Media
+  Player Network Sharing's (`WMPNss`).
+- RTSP over one TCP connection: DESCRIBE, SETUP of `audio` and of `video`, PLAY, OPTIONS after 30 s to keep the session,
+  then PAUSE and TEARDOWN. At the end the PC sends ANNOUNCE with `Event-Type.dlna.org: 2000` and expects a reply.
+- SETUP: `Transport: RTP/AVPF/UDP;unicast;client_port=50002-50003`, and `Buffer-Info.dlna.org`. The PC sends from
+  port 5004 in blocks of up to 1450 bytes. The reply has the SSRC of the stream and one for feedback.
+- The reply to PLAY has the first sequence number and RTP time of each stream (`RTP-Info`). Clocks are 1000 Hz.
+- The description (SDP) gives the length, the trick play speeds (`DLNA.ORG_PS`, -20 to 20) and for each stream a payload
+  format, a second one for retransmissions (`rtx`), and NACK feedback (`a=rtcp-fb`).
+- Video: `x-wmf-pf`. Its `config` is a DirectShow media type: major type, three numbers, format type
+  and format block in hexadecimal (`core/rtsp`). Here `WVC1`, 1280x720, 29.97 frames/s, 5.9 Mbit/s, advanced profile, with
+  sequence and entry point headers behind one byte (0x27). The file was sent as it is, not converted.
+- Audio: `wma/1000/2`, WMA standard profile 3, 44100 Hz, 16 bit, 192 kbit/s, block size 4459, 10 bytes of codec data.
 
 SoftSled2 played the audio but showed no video, although the video RTP arrived.
+
+### What the PC offers
+From our own client (`mediaprobe`), which refused every OpenMedia with 0x800DFF01. For a library file, Media Center then
+calls OpenMedia again within a second, with up to four URLs in this order:
+1. RTSP, port 554: the file as it is. "500 Internal Server Error" for M4A and MP4, however often it is repeated.
+2. HTTP, port 10244 (same path): not examined.
+3. RTSP: converted by the PC. This one worked for each file.
+4. HTTP: not examined.
+
+So a refusal must come at once; the client should not repeat DESCRIBE after 500.
+
+| File | First RTSP offer | Second RTSP offer (converted) |
+|---|---|---|
+| MP3 | `MPA/90000/2`, layer 3, 44100 Hz, 320 kbit/s | `L16/44100/2` (PCM) |
+| M4A | 500 | `L16/44100/2` (PCM) |
+| MP4, H.264 1080p + AAC | 500 | `x-wmf-pf` with H264, 1920x1080, 25 frames/s, 4.2 Mbit/s, no codec data; WMA profile 2, 128 kbit/s |
+| `.wmv`, WVC1 + WMA | WVC1 and WMA as in the file | `wmv/1000` with WMV3 main profile, 720x576, 1.9 Mbit/s; WMA profile 2, 128 kbit/s |
+| Recorded TV sample | many payload formats, see below | none seen |
+
+- Converted items have `DLNA.ORG_PS` missing and `a=type:notstridable`: no trick play speeds. MP3 has none either.
+- Recorded TV: the URL ends with `&WMDRMND=0`; the length is open (`npt=0-`). The description lists every format that could
+  come: MPEG-2 video (`vnd.ms.wm-MPV/90000`) or H264 (`x-wmf-pf`), and MPEG audio layer 1 or 2, AC-3 or PCM. The payload
+  type of the RTP packets tells which one it is. It also has `a=key-mgmt:wmdrm`; whether the data is encrypted is
+  not known.
 
 ## References
 - Local, not in this repository: captures in `C:\Dev\wmc_mcx`, SoftSled2 in `C:\Dev\SoftSled2`.

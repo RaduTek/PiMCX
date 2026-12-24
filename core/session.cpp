@@ -66,8 +66,9 @@ static bool Arg(const DslrMessage &m, size_t index, unsigned long *v)
 }
 
 Session::Session()
-    : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535)
+    : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535), m_opening(false)
 {
+    memset(&m_open, 0, sizeof(m_open));
 }
 
 void Session::Init(SessionHost *host, const SessionSettings &settings)
@@ -77,6 +78,7 @@ void Session::Init(SessionHost *host, const SessionSettings &settings)
     m_host = host;
     m_settings = settings;
     m_heartbeats = 0;
+    m_opening = false;
     for (i = 0; i < CHANNEL_COUNT; i++) m_services[i].clear();
 }
 
@@ -279,6 +281,14 @@ void Session::PropertyCall(int channel, const DslrMessage &m)
     }
 }
 
+void Session::OpenMediaDone(bool ok)
+{
+    if (!m_opening) return;
+    m_opening = false;
+    m_host->OnLog(ok ? "avctrl: OpenMedia succeeded" : "avctrl: OpenMedia refused");
+    Reply(CHANNEL_MEDIA, m_open, ok ? DSLR_S_OK : E_INVALID_STREAM, "");
+}
+
 // [MS-DMCT] functions. Until there is a player (M6), OpenMedia fails, so that
 // Media Center reports an error instead of waiting for a picture.
 void Session::MediaCall(int channel, const DslrMessage &m)
@@ -293,11 +303,18 @@ void Session::MediaCall(int channel, const DslrMessage &m)
             return;
         }
         size = (unsigned long)(m.argsSize - 4 - strlen(url));
-        m_host->OnLog("avctrl: OpenMedia " + string(url) + " (+" + Number(size) + " bytes), refused: no player yet");
-        Reply(channel, m, E_INVALID_STREAM, "");
+        m_host->OnLog("avctrl: OpenMedia " + string(url) + " (+" + Number(size) + " bytes)");
+        OpenMediaDone(false);               // one that is still waiting
+        m_open = m;
+        m_open.args = NULL;
+        m_open.argsSize = 0;
+        m_opening = true;
+        if (!m_host->OnOpenMedia(url)) OpenMediaDone(false);
         break;
     case 1:     // CloseMedia
         m_host->OnLog("avctrl: CloseMedia");
+        OpenMediaDone(false);
+        m_host->OnCloseMedia();
         Reply(channel, m, DSLR_S_OK, "");
         break;
     case 2:     // Start

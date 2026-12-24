@@ -7,7 +7,8 @@ data that Media Center then sends, and `platform/ce/uiplane` draws it on the dis
 
 Keyboard and remote belong to Media Center while its interface is shown (`platform/ce/remoteinput`, `core/remote`):
 no key reaches Windows CE except volume and mute. **Scroll Lock** hides the interface and gives them back. Sounds of the
-user interface are played (`core/sounds`, `platform/ce/soundout`). Playback is refused with an error until M6.
+user interface are played (`core/sounds`, `platform/ce/soundout`). Playback is refused with an error until
+there is a player (M6), but first `platform/shared/mediaprobe` asks the PC what it would send and logs it.
 
 ## Build
 Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
@@ -52,6 +53,7 @@ names and pictures from the library included: keep it private. On the desktop,
 | `remote: OK, after 3 tries` | The control refused at first; it is tried for a second |
 | `remote: button 0x..` | A button that `core/remote` does not know |
 | `sounds:` | In the summary: sounds played and failed |
+| `media: *** video: ...` | What the PC offers for the item that was played: codec, size, rate. The other `media:` lines are the full answer, without the title |
 | `UI in total` | In the summary at the end: frame times of the whole session |
 
 `m1rdp.ini.example` explains the settings. The log never contains the password, but it does contain the

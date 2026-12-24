@@ -63,6 +63,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
+				AdditionalDependencies="ws2.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="2"
@@ -151,6 +152,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
+				AdditionalDependencies="ws2.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="1"
@@ -271,6 +273,22 @@
 		</File>
 		<File
 			RelativePath="..\remoteinput.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\rtsp.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\rtsp.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\mediaprobe.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\mediaprobe.h"
 			>
 		</File>
 		<File

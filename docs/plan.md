@@ -13,7 +13,7 @@ native in the BSP.
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged | Done 2026-12-25 on the Pi 3 with `m1rdp`: start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 13-21 ms per frame in the start menu, 23-39 ms in the libraries with four drawing threads. What was left open is listed below |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote, and its sounds are heard | Passed 2026-12-25 on the Pi 3 with `m1rdp`: 3 minutes driven with the remote (navigation, digits, green button, More info), focus never lost, 63 sounds played, none failed. Two of 101 presses were lost because the control's `SendKeys` failed; it is tried again now, not yet run on the device |
-| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | |
+| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Next: music as PCM |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
 
 Develop on the Pi 3 first; the Pi 1 is the performance target.
@@ -55,10 +55,12 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 ## Open questions
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
-- Which video codec does Media Center send inside `x-wmf-pf`? The VideoCore decodes WVC1 but
-  not WMV3, so WMV3 would mean no hardware decode. The codec is described in an ASF header that is not
-  visible in the M0 UDP capture.
-- Can the capabilities we advertise make Media Center send H.264 directly?
+- Is recorded TV encrypted (`a=key-mgmt:wmdrm`), although the URL says `WMDRMND=0`? Look at the RTP data.
+- Is the H264 of an MP4 the original stream or encoded again by the PC? Where are its parameter sets?
+- WMA audio comes with every video from the library: does CE's WMA decoder (`wmadmod`) take it, and is it in the image?
+- WVC1 and MPEG-2 need the codecs enabled in the VideoCore's firmware. WMV3 does not decode there: what does Media Center
+  offer for WMV3 files, and for DivX and DVD?
+- What do the HTTP URLs (port 10244) deliver? HTTP could be simpler than RTP.
 - The commands of the shortcut table for TV, Teletext and the coloured buttons are concluded from their order and letters
   (`core/remote`). Press them to test.
 - Remotes with one Play/Pause button, and a keyboard's: `core/remote` takes it as Play. Choose by the player's state in M6.

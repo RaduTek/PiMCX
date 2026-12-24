@@ -33,8 +33,12 @@ public:
     std::vector<string> sent, splash, errors, log;
     int active;
     unsigned long reason;
+    int opened, closed;
+    bool later;
 
-    Host() : active(0), reason(0) {}
+    Host() : active(0), reason(0), opened(0), closed(0), later(false) {}
+    bool OnOpenMedia(const string &url) { CHECK(url == "rtsp://x/"); opened++; return later; }
+    void OnCloseMedia() { closed++; }
     void SendReply(int, const string &data) { sent.push_back(data); }
     void OnShellActive() { active++; }
     void OnShellDisconnect(unsigned long r) { reason = r; }
@@ -65,6 +69,50 @@ static string Call(Session *s, Host *h, int channel, unsigned long service, unsi
 static string Name(const string &name)
 {
     return B32((unsigned long)name.size()) + name;
+}
+
+static string OpenCall()
+{
+    const string args = Name("rtsp://x/") + B32(0) + B32(30);
+
+    return B32(16) + string("\0\1", 2) + B32(DSLR_REQUEST) + B32(++s_request) + B32(1) + B32(0) +
+        B32((unsigned long)args.size()) + string(2, '\0') + args;
+}
+
+static unsigned long LastResult(const Host &h, unsigned long request)
+{
+    DslrMessage m;
+    const string &r = h.sent.back();
+
+    CHECK(DslrParse((const unsigned char *)r.data(), r.size(), &m) == r.size() && m.requestHandle == request);
+    return m.argsSize < 4 ? 99 : ((unsigned long)m.args[0] << 24) | (m.args[1] << 16) | (m.args[2] << 8) | m.args[3];
+}
+
+// OpenMedia is answered when the host knows the result
+static void TestOpenLater(Session *s, Host *h)
+{
+    string call = OpenCall();
+    size_t before = h->sent.size();
+    unsigned long first = s_request;
+
+    h->later = true;
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    CHECK(h->sent.size() == before);
+    s->OpenMediaDone(true);
+    CHECK(h->sent.size() == before + 1 && LastResult(*h, first) == 0);
+    s->OpenMediaDone(true);
+    CHECK(h->sent.size() == before + 1);
+    // A second call or CloseMedia ends the first one
+    call = OpenCall();
+    first = s_request;
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    call = OpenCall();
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    CHECK(h->sent.size() == before + 2 && LastResult(*h, first) != 0);
+    call = B32(16) + string("\0\1", 2) + B32(DSLR_REQUEST) + B32(++s_request) + B32(1) + B32(1) + B32(0) + string(2, '\0');
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    CHECK(h->sent.size() == before + 4 && LastResult(*h, s_request) == 0 && h->closed == 1);
+    h->later = false;
 }
 
 static void TestSession()
@@ -113,6 +161,8 @@ static void TestSession()
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 2, 2, Name("Volume")) == ok + B32(1000));
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 2, 3, Name("Volume")) == unknown);
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 0, Name("rtsp://x/") + B32(0) + B32(30)) != ok);
+    CHECK(h.opened == 1);
+    TestOpenLater(&s, &h);
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 8, string(32, 'c')).size() == 8);
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 6, "") == ok + string(8, '\0'));
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 3, 0, "x") == unknown);
