@@ -8,6 +8,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <algorithm>
+#include <set>
 #include <string.h>
 #include "splash.h"
 
@@ -18,7 +19,7 @@ using std::string;
 #define SERVER_INFO_SIZE    36
 #define MAX_PREAMBLE        256
 #define MAX_BUFFER          (32u * 1024 * 1024)     // larger means that we lost track
-#define MAX_DEPTH           8                       // batches and constructors in each other
+#define MAX_DEPTH           8                       // constructors in each other
 #define MESSAGE_HEADER      12                      // size, number, subject
 
 #define COMMAND_BUFFER      1
@@ -81,7 +82,7 @@ static string Number(long v)
 }
 
 Splash::Splash()
-    : m_host(NULL)
+    : m_host(NULL), m_sink(NULL)
 {
     Init(NULL, true);
 }
@@ -235,34 +236,58 @@ void Splash::Payload(const string &data)
         m_dataBytes = m_dataBytes - old.size() + data.size();
         old = data;
     } else if ((m_bufferFlags & FLAG_BATCH) != 0) {
-        Batch(data, 0);
+        Batches(data);
     } else {
         Message(data.data(), data.size(), 0);
     }
 }
 
-// Offsets are from the start of the buffer
-bool Splash::Batch(const string &data, int depth)
+// A batch can name a data buffer that is a batch itself and comes first. Media
+// Center splits large updates into long chains (18 have been seen).
+bool Splash::Batches(const string &last)
 {
-    std::map<unsigned long, string>::const_iterator it;
-    size_t pos, next, end;
+    std::vector<std::pair<unsigned long, string> > chain;
+    std::map<unsigned long, string>::iterator it;
+    std::set<unsigned long> seen;
+    const string *data = &last;
     unsigned long before;
+    size_t i;
 
-    if (depth > MAX_DEPTH || data.size() < 8) {
-        Fail("malformed batch");
-        return false;
-    }
-    before = Get32(data.data());
-    if (before != 0) {
-        // A data buffer that is a batch itself comes first
-        it = m_data.find(before);
-        if (it == m_data.end()) m_host->OnSplashLog("batch refers to unknown buffer " + Hex(before));
-        else {
-            string first = it->second;          // the batch may destroy the buffer
-            if (!Batch(first, depth + 1)) return false;
-            Consumed(before);
+    for (;;) {
+        if (data->size() < 8) {
+            Fail("malformed batch");
+            return false;
         }
+        before = Get32(data->data());
+        if (before == 0) break;
+        if (!seen.insert(before).second) {
+            Fail("batches in a circle");
+            return false;
+        }
+        it = m_data.find(before);
+        if (it == m_data.end()) {
+            m_host->OnSplashLog("ERROR batch refers to unknown buffer " + Hex(before));
+            break;
+        }
+        // Taken out of the map, because the batches could destroy it
+        chain.push_back(std::make_pair(before, string()));
+        chain.back().second.swap(it->second);
+        m_dataBytes -= chain.back().second.size();
+        m_data.erase(it);
+        data = &chain.back().second;
     }
+    for (i = chain.size(); i-- > 0; ) {
+        if (!Batch(chain[i].second)) return false;
+        Consumed(chain[i].first);
+    }
+    return Batch(last);
+}
+
+// Offsets are from the start of the buffer
+bool Splash::Batch(const string &data)
+{
+    size_t pos, next, end;
+
     for (pos = Get32(data.data() + 4); pos != 0; pos = next) {
         if (pos < 8 || pos > data.size() || data.size() - pos < 4) {
             Fail("batch entry outside of the buffer");
@@ -274,7 +299,7 @@ bool Splash::Batch(const string &data, int depth)
             Fail("batch entry of negative size");
             return false;
         }
-        if (!Message(data.data() + pos + 4, end - pos - 4, depth)) return false;
+        if (!Message(data.data() + pos + 4, end - pos - 4, 0)) return false;
     }
     return true;
 }
@@ -326,11 +351,14 @@ bool Splash::Message(const char *p, size_t size, int depth)
             if (size < 16) { ok = false; break; }
             id = Get(p + 12);
             m_objects.erase(id);
+            if (m_sink != NULL) m_sink->OnDestroy(id);
             DropData(id);
             break;
         case 1:     // CreateObject: class, ID, constructor (a message to the new object)
             if (size < 24 || !Blob(p, size, 20, &blob)) { ok = false; break; }
             m_objects[Get(p + 16)] = Get(p + 12);
+            found = m_classes.find(Get(p + 12));
+            if (m_sink != NULL && found != m_classes.end()) m_sink->OnCreate(Get(p + 16), found->second);
             if (!blob.empty() && !Message(blob.data(), blob.size(), depth + 1)) return false;
             break;
         case 2:     // CreateClass: name (UTF-16), ID
@@ -353,9 +381,14 @@ bool Splash::Message(const char *p, size_t size, int depth)
         if (size < 20) ok = false;
         else m_owners[subject] = std::make_pair(Get(p + 12), Get(p + 16));
     } else if (name == CLASS_PREFIX "Rasterizer" && number == 0) {
-        // LoadRawImage: surface, buffer. The picture belongs into the surface (M4).
+        // LoadRawImage: surface, buffer and more
         if (size < 20) ok = false;
-        else Consumed(Get(p + 16));
+        else {
+            found = m_data.find(Get(p + 16));
+            if (m_sink != NULL && found != m_data.end())
+                m_sink->OnImage(SplashArgs(p, size, m_big), found->second);
+            Consumed(Get(p + 16));
+        }
     } else if (name == CLASS_PREFIX "SoundBuffer" && number == 0) {
         // LoadSoundData: buffer (M5)
         if (size < 16) ok = false;
@@ -364,8 +397,13 @@ bool Splash::Message(const char *p, size_t size, int depth)
         for (i = 0; i < sizeof(s_factories) / sizeof(s_factories[0]) && ok; i++) {
             if (name != s_factories[i].name || number < s_factories[i].first || number > s_factories[i].last) continue;
             if (size < s_factories[i].position + 4) ok = false;
-            else m_objects[Get(p + s_factories[i].position)] = ClassId(s_factories[i].created);
+            else {
+                id = Get(p + s_factories[i].position);
+                m_objects[id] = ClassId(s_factories[i].created);
+                if (m_sink != NULL) m_sink->OnCreate(id, s_factories[i].created);
+            }
         }
+        if (m_sink != NULL && ok) m_sink->OnMessage(name, number, subject, SplashArgs(p, size, m_big));
     }
     if (!ok) Fail("malformed " + name + " " + Number(number));
     return ok;
@@ -410,8 +448,58 @@ string Splash::Put(unsigned long v) const
     return s;
 }
 
+void Splash::Reply(unsigned long context, unsigned long object, long number, unsigned long arg1, unsigned long arg2)
+{
+    SendBuffer(context, Put(MESSAGE_HEADER + 8) + Put((unsigned long)number) + Put(object) + Put(arg1) + Put(arg2));
+}
+
 void Splash::SendBuffer(unsigned long context, const string &message)
 {
     m_host->SendSplash(Put32(COMMAND_BUFFER) + Put32(m_context) + Put32(context) + Put32(0) + Put32(0) +
         Put32((unsigned long)message.size()) + message);
+}
+
+static unsigned long Read(const char *data, size_t bytes, bool big)
+{
+    const unsigned char *p = (const unsigned char *)data;
+    unsigned long v = 0;
+    size_t i;
+
+    for (i = 0; i < bytes; i++) v = (v << 8) | p[big ? i : bytes - 1 - i];
+    return v;
+}
+
+unsigned long SplashArgs::Get(size_t pos) const
+{
+    pos += MESSAGE_HEADER;
+    return pos + 4 > m_size ? 0 : Read(m_p + pos, 4, m_big);
+}
+
+unsigned long SplashArgs::Byte(size_t pos) const
+{
+    pos += MESSAGE_HEADER;
+    return pos + 1 > m_size ? 0 : (unsigned char)m_p[pos];
+}
+
+float SplashArgs::Float(size_t pos) const
+{
+    unsigned int bits = (unsigned int)Get(pos);
+    float f;
+
+    memcpy(&f, &bits, 4);
+    return f > -1e9f && f < 1e9f ? f : 0;
+}
+
+std::vector<unsigned long> SplashArgs::List(size_t pos) const
+{
+    std::vector<unsigned long> list;
+    size_t length, offset;
+
+    pos += MESSAGE_HEADER;
+    if (pos + 4 > m_size) return list;
+    length = Read(m_p + pos, 2, m_big);
+    offset = Read(m_p + pos + 2, 2, m_big);
+    if (offset > m_size || length > m_size - offset) return list;
+    for (; length >= 4; length -= 4, offset += 4) list.push_back(Read(m_p + offset, 4, m_big));
+    return list;
 }

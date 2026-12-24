@@ -1,0 +1,272 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// uiplane.cpp - UI plane output, see uiplane.h
+//
+#include <string.h>
+#include "uiplane.h"
+
+#define FRAME_MS        33
+#define PARSE_MS        100             // then a frame is due, even if more data is waiting
+#define STACK_BYTES     (256 * 1024)
+
+static double Milliseconds()
+{
+    LARGE_INTEGER now, frequency;
+
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    return now.QuadPart * 1000.0 / frequency.QuadPart;
+}
+
+UiPlane::UiPlane()
+    : m_splash(NULL), m_scene(NULL), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL), m_threadId(0),
+      m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_error("")
+{
+    InitializeCriticalSection(&m_lock);
+    memset(&m_info, 0, sizeof(m_info));
+    memset(&m_stats, 0, sizeof(m_stats));
+    memset(&m_frame, 0, sizeof(m_frame));
+    m_buffers[0] = m_buffers[1] = NULL;
+}
+
+UiPlane::~UiPlane()
+{
+    Stop();
+    DeleteCriticalSection(&m_lock);
+}
+
+bool UiPlane::Command(DWORD command, VC4OVL_REQUEST *req)
+{
+    req->dwSize = sizeof(*req);
+    req->dwCommand = command;
+    memset(&m_info, 0, sizeof(m_info));
+    m_info.dwSize = sizeof(m_info);
+    return ExtEscape(m_hdc, VC4OVL_ESCAPE, sizeof(*req), (LPCSTR)req, sizeof(m_info), (LPSTR)&m_info) > 0;
+}
+
+bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool display)
+{
+    VC4OVL_REQUEST req;
+
+    if (m_thread != NULL) return true;
+    m_splash = splash;
+    m_scene = scene;
+    m_error = "";
+    m_next = 0;
+    m_first = true;
+    m_shown = false;
+    m_before = RasterRect();
+    if (display) {
+        m_hdc = GetDC(NULL);
+        memset(&req, 0, sizeof(req));
+        req.dwFourCC = VC4OVL_FOURCC_ARGB;
+        req.dwWidth = width;
+        req.dwHeight = height;
+        req.dwBuffers = 2;
+        if (Command(VC4OVL_CMD_CREATE, &req) && m_info.pFrame[0] != NULL && m_info.pFrame[1] != NULL) {
+            m_buffers[0] = m_info.pFrame[0];
+            m_buffers[1] = m_info.pFrame[1];
+            m_pitch = m_info.dwPitch;
+            m_pixels.assign((size_t)width * height, 0);
+            m_frame.pixels = &m_pixels[0];
+            m_frame.width = m_frame.stride = width;
+            m_frame.height = height;
+        } else {
+            m_error = "the display driver has not created a UI plane";
+            ReleaseDC(NULL, m_hdc);
+            m_hdc = NULL;
+        }
+    }
+    m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    m_data = CreateEvent(NULL, FALSE, FALSE, NULL);
+    m_thread = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, &m_threadId);
+    if (m_thread == NULL) {
+        m_error = "no thread for drawing";
+        Stop();
+        return false;
+    }
+    // Keyboard and network come first
+    SetThreadPriority(m_thread, THREAD_PRIORITY_BELOW_NORMAL);
+    return true;
+}
+
+void UiPlane::Stop()
+{
+    VC4OVL_REQUEST req;
+    size_t i;
+
+    if (m_thread != NULL) {
+        SetEvent(m_stop);
+        WaitForSingleObject(m_thread, INFINITE);
+        CloseHandle(m_thread);
+        m_thread = NULL;
+    }
+    if (m_stop != NULL) CloseHandle(m_stop);
+    if (m_data != NULL) CloseHandle(m_data);
+    m_stop = m_data = NULL;
+    for (i = 0; i < m_packets.size(); i++) delete m_packets[i];
+    m_packets.clear();
+    m_waiting = 0;
+    if (m_hdc != NULL) {
+        memset(&req, 0, sizeof(req));
+        req.dwFlags = VC4OVL_FLAG_UI;
+        Command(VC4OVL_CMD_DESTROY, &req);
+        ReleaseDC(NULL, m_hdc);
+        m_hdc = NULL;
+    }
+    m_buffers[0] = m_buffers[1] = NULL;
+}
+
+void UiPlane::Receive(const BYTE *data, size_t size)
+{
+    Packet *packet = new Packet;
+
+    packet->data.assign((const char *)data, size);
+    packet->time = GetTickCount();
+    EnterCriticalSection(&m_lock);
+    m_packets.push_back(packet);
+    m_waiting += size;
+    LeaveCriticalSection(&m_lock);
+    if (m_data != NULL) SetEvent(m_data);
+}
+
+void UiPlane::SayHello()
+{
+    EnterCriticalSection(&m_lock);
+    m_hello = true;
+    LeaveCriticalSection(&m_lock);
+    if (m_data != NULL) SetEvent(m_data);
+}
+
+UiPlaneStats UiPlane::TakeStats()
+{
+    UiPlaneStats stats;
+
+    EnterCriticalSection(&m_lock);
+    stats = m_stats;
+    stats.waitingBytes = m_waiting;
+    m_stats.frames = m_stats.parseMs = m_stats.longestWaitMs = 0;
+    m_stats.drawMs = m_stats.copyMs = m_stats.flipMs = m_stats.worstMs = 0;
+    LeaveCriticalSection(&m_lock);
+    return stats;
+}
+
+DWORD WINAPI UiPlane::ThreadProc(LPVOID param)
+{
+    ((UiPlane *)param)->Run();
+    return 0;
+}
+
+void UiPlane::Copy(const RasterRect &r, int buffer)
+{
+    int y;
+
+    for (y = r.top; y < r.bottom; y++)
+        memcpy(m_buffers[buffer] + (size_t)y * m_pitch + r.left * 4,
+            m_frame.pixels + (size_t)y * m_frame.stride + r.left, (r.right - r.left) * 4);
+}
+
+void UiPlane::Run()
+{
+    HANDLE events[2];
+    DWORD due = GetTickCount(), now, wait;
+
+    events[0] = m_stop;
+    events[1] = m_data;
+    for (;;) {
+        now = GetTickCount();
+        wait = (long)(due - now) > 0 ? due - now : 0;
+        if (WaitForMultipleObjects(2, events, FALSE, wait) == WAIT_OBJECT_0) return;
+        Parse();
+        now = GetTickCount();
+        if ((long)(now - due) < 0) continue;
+        Frame();
+        due = now + FRAME_MS;
+        now = GetTickCount();
+        if ((long)(due - now) < 1) due = now + 1;
+    }
+}
+
+// Handles what has arrived; the answers go out before the next frame
+void UiPlane::Parse()
+{
+    std::vector<Packet *> packets;
+    DWORD start = GetTickCount(), longest = 0, waited;
+    bool hello;
+    size_t i, k, size = 0;
+
+    EnterCriticalSection(&m_lock);
+    packets.swap(m_packets);
+    hello = m_hello;
+    m_hello = false;
+    LeaveCriticalSection(&m_lock);
+    if (hello) m_splash->SayHello();
+    for (i = 0; i < packets.size() && GetTickCount() - start < PARSE_MS; i++) {
+        waited = GetTickCount() - packets[i]->time;
+        if (waited > longest) longest = waited;
+        m_splash->Receive((const unsigned char *)packets[i]->data.data(), packets[i]->data.size());
+        size += packets[i]->data.size();
+        delete packets[i];
+    }
+    k = i;
+    EnterCriticalSection(&m_lock);
+    if (k < packets.size()) m_packets.insert(m_packets.begin(), packets.begin() + k, packets.end());
+    if (!m_packets.empty()) SetEvent(m_data);
+    m_waiting -= size;
+    m_stats.parseMs += GetTickCount() - start;
+    if (longest > m_stats.longestWaitMs) m_stats.longestWaitMs = longest;
+    m_stats.objects = m_splash->Objects();
+    m_stats.dataBytes = m_splash->DataBytes();
+    m_stats.messages = m_splash->Messages();
+    m_stats.connected = m_splash->Connected();
+    LeaveCriticalSection(&m_lock);
+}
+
+void UiPlane::Frame()
+{
+    VC4OVL_REQUEST req;
+    RasterRect changed, area;
+    double start = Milliseconds(), drawn, copied, end;
+    bool wanted = m_wanted;
+
+    m_scene->Tick(GetTickCount());          // also without a plane: the PC waits for animations
+    if (m_buffers[0] == NULL) return;
+    changed = m_scene->Draw(&m_frame, m_first);
+    drawn = Milliseconds();
+    if (!changed.Empty()) {
+        // This buffer has missed the frame before, too
+        area = changed;
+        area.Add(m_before);
+        m_before = changed;
+        Copy(area, m_next);
+        copied = Milliseconds();
+        memset(&req, 0, sizeof(req));
+        req.dwFlags = VC4OVL_FLAG_UI | VC4OVL_FLAG_WAIT;
+        req.dwBuffer = m_next;
+        Command(VC4OVL_CMD_FLIP, &req);
+        m_next ^= 1;
+        end = Milliseconds();
+        EnterCriticalSection(&m_lock);
+        m_stats.frames++;
+        m_stats.drawMs += drawn - start;
+        m_stats.copyMs += copied - drawn;
+        m_stats.flipMs += end - copied;
+        if (end - start > m_stats.worstMs) m_stats.worstMs = end - start;
+        m_stats.items = m_scene->Items();
+        LeaveCriticalSection(&m_lock);
+    }
+    if (wanted != m_shown) {
+        memset(&req, 0, sizeof(req));
+        req.dwFlags = VC4OVL_FLAG_UI | VC4OVL_FLAG_WAIT;
+        req.rcSrc.right = m_frame.width;
+        req.rcSrc.bottom = m_frame.height;
+        req.rcDst.right = GetSystemMetrics(SM_CXSCREEN);
+        req.rcDst.bottom = GetSystemMetrics(SM_CYSCREEN);
+        req.fShow = wanted;
+        Command(VC4OVL_CMD_SHOW, &req);
+        m_shown = wanted;
+    }
+    m_first = false;
+}

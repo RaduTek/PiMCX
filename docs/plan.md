@@ -11,7 +11,7 @@ native in the BSP.
 | M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Done 2026-12-24 on the Pi 3 with `platform/ce/m1rdp`: UI drawn through RDP (GDI mode), mouse and keyboard work, 202 s until closed by the user |
 | M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | Done 2026-12-24 on the Pi 3 with `platform/ce/m2pair`: found, paired, and `m1rdp` held a session with the received credentials until it was closed from Media Center (396 s) |
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
-| M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | |
+| M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | Runs on the Pi 3 (2026-12-24): start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 20-40 ms per frame in the start menu, 60-110 ms in the libraries. Drawing and file writing have threads of their own, because both held up the session and with it the keyboard. Key times are short on most pages (logged). Open: returning to the music library takes 7-8 s, because 11 MB of pictures arrive at 1.4 MB/s (not the processors, which are 90 % idle, and not RDP compression; a network capture has to show what waits); 230 ms per frame on the now playing screen. Then the Pi 1 |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote | |
 | M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
@@ -20,8 +20,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 
 ## Design
 - **UI:** advertise remote rendering, so the PC sends a scene graph on the `splash` channel
-  (MS-RRSP2). Compose it in software at 1280x720 with dirty rectangles; the ARGB UI plane scales it
-  and blends it over the video.
+  (MS-RRSP2). It is composed in software at 1280x720; the ARGB UI plane scales it and blends it over the
+  video. Every frame is compared with the last one as a list of things to draw, and only the areas that
+  differ are drawn. Images that stay at the same scaled size are kept scaled.
 - **RDP:** `mstscax` first. Fallback: a small client of our own in `core/` (standard RDP security,
   static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
   desktop, so M1's result decides how much of the session code is portable.
@@ -37,6 +38,10 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   not WMV3, so WMV3 would mean no hardware decode. The codec is described in an ASF header that is not
   visible in the M0 UDP capture.
 - Can the capabilities we advertise make Media Center send H.264 directly?
+- The specification only names the animation curves (ease in, S-curve and so on); their shapes in
+  `core/scene` are assumed. Compare the movement with Media Center on the PC.
+- What a gradient's colour mask does to the colours (`core/scene`: 0 = no effect, per channel) is concluded from
+  the data; the specification does not say it.
 - Is software composition fast enough on the Pi 1? Fallbacks: fewer animations, or a 960x540 UI.
 - Does the PC's original `Mcx2Prov.exe` accept our certificate once our CA and its revocation list are
   installed? SoftSled2's certificates have no revocation list, which is why it needs a patched one.

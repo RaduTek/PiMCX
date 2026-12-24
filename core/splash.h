@@ -5,7 +5,7 @@
 // splash.h - the stream of rendering commands on the splash channel
 // ([MS-RRSP2]): handshake, framing, objects and the replies that keep it going
 //
-// Drawing is not done here yet (M4): messages are only counted by class.
+// Drawing is up to the SplashSink (scene.h).
 //
 #ifndef PIMCX_SPLASH_H
 #define PIMCX_SPLASH_H
@@ -14,6 +14,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 class SplashHost
 {
@@ -21,6 +22,36 @@ public:
     virtual ~SplashHost() {}
     virtual void SendSplash(const std::string &data) = 0;
     virtual void OnSplashLog(const std::string &text) = 0;
+};
+
+// The arguments of a message. Positions are in bytes and start after the
+// header; what is outside of the message reads as 0.
+class SplashArgs
+{
+public:
+    SplashArgs(const char *message, size_t size, bool bigEndian) : m_p(message), m_size(size), m_big(bigEndian) {}
+    bool BigEndian() const { return m_big; }
+    unsigned long Get(size_t pos) const;
+    unsigned long Byte(size_t pos) const;
+    float Float(size_t pos) const;                      // never infinite or not a number
+    std::vector<unsigned long> List(size_t pos) const;  // behind the BLOBREF at pos
+
+private:
+    const char *m_p;                                    // the whole message
+    size_t m_size;
+    bool m_big;
+};
+
+// Gets the objects and messages in order. Names are the PC's class names.
+class SplashSink
+{
+public:
+    virtual ~SplashSink() {}
+    virtual void OnCreate(unsigned long id, const std::string &name) = 0;
+    virtual void OnDestroy(unsigned long id) = 0;
+    // After OnCreate for messages that create an object
+    virtual void OnMessage(const std::string &name, long number, unsigned long subject, const SplashArgs &args) = 0;
+    virtual void OnImage(const SplashArgs &args, const std::string &data) = 0;     // Rasterizer_LoadRawImage
 };
 
 class Splash
@@ -32,6 +63,9 @@ public:
     Splash();
     // bigEndian: byte order of the messages, as announced with capability BIG
     void Init(SplashHost *host, bool bigEndian);
+    void SetSink(SplashSink *sink) { m_sink = sink; }   // optional; before the first Receive
+    // Sends a message with two arguments to a callback object of the PC
+    void Reply(unsigned long context, unsigned long object, long number, unsigned long arg1, unsigned long arg2);
     // The client's half of the handshake; later calls do nothing. Receive does
     // it when the PC speaks first, as Media Center does with BIG=1.
     void SayHello();
@@ -52,7 +86,8 @@ private:
     bool Step();
     void Fail(const std::string &reason);
     void Payload(const std::string &data);
-    bool Batch(const std::string &data, int depth);
+    bool Batches(const std::string &last);
+    bool Batch(const std::string &data);
     bool Message(const char *p, size_t size, int depth);
     bool Blob(const char *p, size_t size, size_t pos, std::string *blob);
     unsigned long Get(const char *p) const;         // in the messages' byte order
@@ -64,6 +99,7 @@ private:
     void SendBuffer(unsigned long context, const std::string &message);
 
     SplashHost *m_host;
+    SplashSink *m_sink;
     bool m_big, m_hello;
     State m_state;
     std::string m_in;

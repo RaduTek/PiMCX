@@ -3,12 +3,125 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
 // splashdump.cpp - runs a recording of the splash channel (m1rdp.splash)
-// through core\splash and prints what it holds
+// through core\splash and prints what it holds, or draws it
 //
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <string>
-#include "../../../core/splash.h"
+#include <stdlib.h>
+#include <vector>
+#include <windows.h>
+#include "../../../core/scene.h"
+
+#define WIDTH       1280
+#define HEIGHT      720
+#define FRAME_MS    33
+
+static double Milliseconds()
+{
+    LARGE_INTEGER now, frequency;
+
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    return now.QuadPart * 1000.0 / frequency.QuadPart;
+}
+
+static void SaveBitmap(const std::string &path, const RasterFrame &frame)
+{
+    BITMAPFILEHEADER file = { 0 };
+    BITMAPINFOHEADER info = { 0 };
+    FILE *f = fopen(path.c_str(), "wb");
+
+    if (f == NULL) return;
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + frame.width * frame.height * 4;
+    info.biSize = sizeof(info);
+    info.biWidth = frame.width;
+    info.biHeight = -frame.height;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    fwrite(&file, 1, sizeof(file), f);
+    fwrite(&info, 1, sizeof(info), f);
+    fwrite(frame.pixels, 4, (size_t)frame.width * frame.height, f);
+    fclose(f);
+}
+
+static void SaveText(const std::string &path, const std::string &text)
+{
+    FILE *f = fopen(path.c_str(), "wb");
+
+    if (f == NULL) return;
+    fwrite(text.data(), 1, text.size(), f);
+    fclose(f);
+}
+
+// Draws the scene at the pace of the recording and saves the picture and the tree now and then
+class Player
+{
+public:
+    Player(const std::string &folder, unsigned long every)
+        : m_folder(folder), m_every(every), m_next(0), m_saved(0), m_frames(0), m_drawn(0), m_total(0), m_worst(0),
+          m_worstAt(0), m_different(0)
+    {
+        m_pixels.resize(WIDTH * HEIGHT);
+        m_check.resize(WIDTH * HEIGHT);
+        m_frame.pixels = &m_pixels[0];
+        m_frame.width = m_frame.stride = WIDTH;
+        m_frame.height = HEIGHT;
+    }
+    Scene scene;
+
+    void Advance(unsigned long ms)
+    {
+        if (m_next == 0) m_next = ms;
+        for (; m_next <= ms; m_next += FRAME_MS) {
+            double start = Milliseconds(), took;
+            RasterRect changed;
+            scene.Tick(m_next);
+            changed = scene.Draw(&m_frame, m_frames == 0);
+            took = Milliseconds() - start;
+            m_frames++;
+            if (!changed.Empty()) {
+                m_drawn++;
+                m_total += took;
+            }
+            if (took > m_worst) {
+                m_worst = took;
+                m_worstAt = m_next;
+            }
+            if (m_next / m_every != m_saved) {
+                char name[32];
+                RasterFrame full = m_frame;
+                m_saved = m_next / m_every;
+                sprintf(name, "\\%06lu.bmp", m_next);
+                SaveBitmap(m_folder + name, m_frame);
+                sprintf(name, "\\%06lu.txt", m_next);
+                SaveText(m_folder + name, scene.Describe());
+                // The picture made of changes has to be the same as a new one
+                full.pixels = &m_check[0];
+                scene.Draw(&full, true);
+                if (m_check != m_pixels) m_different++;
+            }
+        }
+    }
+    void Print()
+    {
+        printf("%lu frames, %lu with changes, %.2f ms on average, %.2f ms at most (at %.3f s); %u visuals, %u playing, "
+            "%u KB of images; %lu saved pictures differ from a full redraw\n", m_frames, m_drawn,
+            m_drawn != 0 ? m_total / m_drawn : 0, m_worst, m_worstAt / 1000.0, (unsigned)scene.Visuals(),
+            (unsigned)scene.Playing(), (unsigned)(scene.ImageBytes() / 1024), m_different);
+    }
+    bool Bad() const { return m_different != 0; }
+
+private:
+    std::string m_folder;
+    unsigned long m_every, m_next, m_saved, m_frames, m_drawn;
+    double m_total, m_worst;
+    unsigned long m_worstAt, m_different;
+    std::vector<unsigned int> m_pixels, m_check;
+    RasterFrame m_frame;
+};
 
 class Printer : public SplashHost
 {
@@ -27,13 +140,20 @@ int main(int argc, char **argv)
     Splash splash;
     unsigned long header[2], bytes = 0;
     std::string data;
+    Player *player = NULL;
     FILE *f;
+    bool bad;
 
     if (argc < 2 || (f = fopen(argv[1], "rb")) == NULL) {
-        printf("usage: splashdump file.splash [little]\n");
+        printf("usage: splashdump file.splash [folder for pictures [milliseconds between them]]\n");
         return 2;
     }
-    splash.Init(&host, argc < 3);
+    splash.Init(&host, true);
+    if (argc > 2) {
+        player = new Player(argv[2], argc > 3 ? atol(argv[3]) : 1000);
+        player->scene.Init(&splash, &host);
+        splash.SetSink(&player->scene);
+    }
     while (fread(header, 1, 8, f) == 8 && header[1] < 0x10000000) {
         data.resize(header[1]);
         if (data.empty()) continue;
@@ -42,6 +162,7 @@ int main(int argc, char **argv)
             break;
         }
         host.ms = header[0];
+        if (player != NULL && splash.Connected()) player->Advance(header[0]);
         bytes += header[1];
         splash.Receive((const unsigned char *)data.data(), data.size());
     }
@@ -50,5 +171,11 @@ int main(int argc, char **argv)
         splash.Buffers(), splash.Messages(), (unsigned)splash.Objects(), (unsigned)splash.DataBytes(), host.sent);
     for (it = splash.MessageCounts().begin(); it != splash.MessageCounts().end(); ++it)
         printf("%8lu x %s %ld\n", it->second, it->first.first.c_str(), it->first.second);
-    return splash.HasFailed() ? 1 : 0;
+    bad = splash.HasFailed();
+    if (player != NULL) {
+        player->Print();
+        bad = bad || player->Bad();
+        delete player;
+    }
+    return bad ? 1 : 0;
 }

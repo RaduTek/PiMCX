@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3)
+// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3, M4)
 //
 // Hosts mstscax.dll, connects to the PC's extender port with the credentials
 // from m1rdp.ini and opens the extender's virtual channels. core/session
-// answers the control channels, core/splash follows the scene data; nothing
-// is drawn from it yet. Logs to the window and to m1rdp.log and records the
+// answers the control channels, core/splash and core/scene follow the scene
+// data, and uiplane draws it on the display driver's UI plane. Logs to the window and to m1rdp.log and records the
 // scene data in m1rdp.splash (all files next to the exe). See README.md.
 //
 #define _CRT_SECURE_NO_DEPRECATE
@@ -19,19 +19,30 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <tlhelp32.h>
+#include <vector>
 #include "../../../core/session.h"
 #include "../../../core/splash.h"
+#include "../filewriter.h"
+#include "../uiplane.h"
 
 #define WM_APP_SEND         (WM_APP + 1)    // lParam: SENDITEM *
 #define WM_APP_ENDED        (WM_APP + 2)    // the control has disconnected
+#define WM_APP_PING         (WM_APP + 4)    // lParam: GetTickCount, from KeysThread
+#define WM_APP_LOG          (WM_APP + 3)    // lParam: std::string *, from another thread
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
 #define TIMER_HELLO         3
+#define TIMER_FOCUS         4
+#define FOCUS_MS            500
+#define KEYS_MS             20
+#define EXIT_MS             10000           // then the exit keys end the process
 #define HELLO_MS            10000           // see TIMER_HELLO
 #define ALIVE_MS            5000
 #define CLOSE_TIMEOUT_MS    5000
 #define MAX_LOG_LINES       500             // in the window
-#define MAX_RECORD_BYTES    (64 * 1024 * 1024)
+#define MAX_RECORD_BYTES    (192 * 1024 * 1024)
+#define MAX_RECORD_WAITING  (32 * 1024 * 1024)  // in memory
 
 
 #define PDU_HEADER_SIZE     8
@@ -49,7 +60,9 @@ typedef struct {
 } SENDITEM;
 
 static HWND s_hMain, s_hView, s_hList;
-static HANDLE s_hLog = INVALID_HANDLE_VALUE;
+static HANDLE s_hKeysEnd;
+static volatile BOOL s_fExitKeys;
+static FileWriter s_log, s_record;  // the second: scene data, for platform/win32/splashdump
 static DWORD s_startTick, s_connectedTick;
 static BOOL s_fConnecting, s_fClosing;
 static CHANNELSTATE s_state[CHANNEL_COUNT];
@@ -57,9 +70,9 @@ static CHANNELSTATE s_state[CHANNEL_COUNT];
 static WCHAR s_host[128], s_user[128], s_domain[128], s_password[256];
 static int s_port = 3390, s_width = 1280, s_height = 720;
 static BOOL s_fWrap = TRUE;
+static int s_compress = -1;         // of the RDP connection; -1: as the control wants
 static char s_caps[256];             // "" = SESSION_DEFAULT_CAPS
-static BOOL s_fRecord = TRUE;
-static FILE *s_record;              // scene data, for platform/win32/splashdump
+static BOOL s_fRecord = FALSE, s_fDisplay = TRUE;
 static DWORD s_recorded;
 
 static IUnknown *s_pControl;
@@ -76,7 +89,7 @@ static void Log(const char *fmt, ...)
 {
     char text[640];
     WCHAR wide[640];
-    DWORD t = GetTickCount() - s_startTick, cb;
+    DWORD t = GetTickCount() - s_startTick;
     int n, len;
     va_list args;
 
@@ -95,13 +108,9 @@ static void Log(const char *fmt, ...)
         n = (int)SendMessage(s_hList, LB_ADDSTRING, 0, (LPARAM)wide);
         SendMessage(s_hList, LB_SETTOPINDEX, n, 0);
     }
-    if (s_hLog != INVALID_HANDLE_VALUE) {
-        text[len++] = '\r';
-        text[len++] = '\n';
-        WriteFile(s_hLog, text, len, &cb, NULL);
-        // Not for every line: slow card writes would stall the session
-        if (fmt[0] == '*' || fmt[0] == 'E') FlushFileBuffers(s_hLog);
-    }
+    text[len++] = '\r';
+    text[len++] = '\n';
+    s_log.Write(std::string(text, len), true);
 }
 
 static BOOL LogHr(const char *what, HRESULT hr)
@@ -140,12 +149,14 @@ static void Setting(const char *name, const char *value)
     else if (_stricmp(name, "Port") == 0) s_port = atoi(value);
     else if (_stricmp(name, "Width") == 0) s_width = atoi(value);
     else if (_stricmp(name, "Height") == 0) s_height = atoi(value);
+    else if (_stricmp(name, "Compress") == 0) s_compress = atoi(value) != 0;
     else if (_stricmp(name, "Wrap") == 0) s_fWrap = atoi(value) != 0;
     else if (_stricmp(name, "Caps") == 0) {
         strncpy(s_caps, value, sizeof(s_caps) - 1);
         s_caps[sizeof(s_caps) - 1] = 0;
     }
     else if (_stricmp(name, "Record") == 0) s_fRecord = atoi(value) != 0;
+    else if (_stricmp(name, "Display") == 0) s_fDisplay = atoi(value) != 0;
     else Log("m1rdp.ini: unknown setting \"%.32s\" ignored", name);
 }
 
@@ -243,12 +254,43 @@ public:
     }
     void OnLog(const std::string &text) { Log("%s", text.c_str()); }
     void SendSplash(const std::string &data) { QueueSend(CHANNEL_SPLASH, data); }
-    void OnSplashLog(const std::string &text) { Log("splash: %s", text.c_str()); }
+    // Comes from the drawing thread, which must not wait for the window
+    void OnSplashLog(const std::string &text)
+    {
+        std::string *p = new std::string("splash: " + text);
+        if (!PostMessage(s_hMain, WM_APP_LOG, 0, (LPARAM)p)) delete p;
+    }
 };
 
 static CHost s_sessionHost;
 static Session s_session;
 static Splash s_splash;
+static Scene s_scene;
+static UiPlane s_plane;             // while it runs, s_splash and s_scene are its own
+static UiPlaneStats s_total;
+
+static void LogFrames(const char *when, const UiPlaneStats &s)
+{
+    if (s.frames == 0) return;
+    Log("UI %s: %lu frames, on average %.1f ms (draw %.1f, copy %.1f, flip %.1f), worst %.1f ms; %u items", when, s.frames,
+        (s.drawMs + s.copyMs + s.flipMs) / s.frames, s.drawMs / s.frames, s.copyMs / s.frames, s.flipMs / s.frames,
+        s.worstMs, (unsigned)s.items);
+}
+
+static UiPlaneStats TakeFrames(void)
+{
+    UiPlaneStats s = s_plane.TakeStats();
+
+    LogFrames("now", s);
+    s_total.frames += s.frames;
+    s_total.drawMs += s.drawMs;
+    s_total.copyMs += s.copyMs;
+    s_total.flipMs += s.flipMs;
+    if (s.worstMs > s_total.worstMs) s_total.worstMs = s.worstMs;
+    s_total.items = s.items;
+    if (s.parseMs != 0) Log("UI data: %lu ms of work, waited up to %lu ms", s.parseMs, s.longestWaitMs);
+    return s;
+}
 
 static void StartSession(void)
 {
@@ -260,6 +302,8 @@ static void StartSession(void)
     settings.caps = s_caps;
     s_session.Init(&s_sessionHost, settings);
     s_splash.Init(&s_sessionHost, s_session.HasCap("BIG"));
+    s_scene.Init(&s_splash, &s_sessionHost);
+    s_splash.SetSink(&s_scene);
 }
 
 // Records: milliseconds and size (4 bytes each, little-endian), data
@@ -267,12 +311,12 @@ static void Record(const BYTE *p, DWORD size)
 {
     WCHAR path[MAX_PATH];
     DWORD header[2];
+    std::string item;
 
     if (!s_fRecord) return;
-    if (s_record == NULL) {
+    if (!s_record.IsOpen()) {
         ExePath(L"m1rdp.splash", path);
-        s_record = _wfopen(path, L"wb");
-        if (s_record == NULL) {
+        if (!s_record.Open(path, THREAD_PRIORITY_LOWEST)) {
             Log("ERROR cannot write m1rdp.splash");
             s_fRecord = FALSE;
             return;
@@ -280,11 +324,40 @@ static void Record(const BYTE *p, DWORD size)
     }
     header[0] = GetTickCount() - s_startTick;
     header[1] = size;
-    if (fwrite(header, 1, 8, s_record) != 8 || fwrite(p, 1, size, s_record) != size ||
-        (s_recorded += 8 + size) > MAX_RECORD_BYTES) {
-        Log("recording stopped after %lu bytes", s_recorded);
+    item.assign((const char *)header, 8);
+    item.append((const char *)p, size);
+    s_record.Write(item, false);
+    s_recorded += 8 + size;
+    if (s_recorded > MAX_RECORD_BYTES || s_record.Waiting() > MAX_RECORD_WAITING) {
+        Log("recording stopped after %lu bytes%s", s_recorded,
+            s_recorded > MAX_RECORD_BYTES ? "" : ": the drive is too slow");
         s_fRecord = FALSE;
     }
+}
+
+// How long keys take: from the press, seen by KeysThread, to the next scene
+// data. That data can have another reason, so this is a lower limit.
+static volatile LONG s_keyTick;             // of the oldest key without an answer, or 0
+static volatile LONG s_fPinged;
+static DWORD s_keys, s_keySum, s_keyWorst, s_heldWorst;
+
+static void KeyAnswered(void)
+{
+    DWORD tick = (DWORD)InterlockedExchange((LONG *)&s_keyTick, 0), ms;
+
+    if (tick == 0) return;
+    ms = GetTickCount() - tick;
+    s_keys++;
+    s_keySum += ms;
+    if (ms > s_keyWorst) s_keyWorst = ms;
+}
+
+static void LogKeys(void)
+{
+    if (s_keys != 0) Log("keys: %lu answered, after %lu ms on average, %lu ms at most", s_keys, s_keySum / s_keys, s_keyWorst);
+    if (s_keyTick != 0) Log("keys: one waiting for %lu ms", GetTickCount() - (DWORD)s_keyTick);
+    if (s_heldWorst >= 100) Log("main thread: held up for %lu ms at most", s_heldWorst);
+    s_keys = s_keySum = s_keyWorst = s_heldWorst = 0;
 }
 
 static void ChannelData(BSTR name, BSTR data)
@@ -305,8 +378,16 @@ static void ChannelData(BSTR name, BSTR data)
     if (s_state[i].received++ == 0) Log("*** first data on %s", channel);
     s_state[i].bytes += (DWORD)size;
     if (i == CHANNEL_SPLASH) {
+        KeyAnswered();
         Record(p, (DWORD)size);
-        s_splash.Receive(p, size);
+        if (s_connectedTick == 0) return;       // the end has been handled already
+        if (!s_plane.Running() && !s_plane.Start(&s_splash, &s_scene, s_width, s_height, s_fDisplay != FALSE))
+            Log("ERROR %s (%lu)", s_plane.Error(), GetLastError());
+        if (s_state[i].received == 1 && s_fDisplay) {
+            if (s_plane.Error()[0] != 0) Log("ERROR %s", s_plane.Error());
+            else Log("UI plane created; Scroll Lock hides and shows it, Ctrl+Alt+Q exits");
+        }
+        s_plane.Receive(p, size);
     } else {
         s_session.Receive(i, p, size);
     }
@@ -362,6 +443,10 @@ static void Disconnected(LONG reason)
         (int)ext, s_connectedTick != 0 ? (GetTickCount() - s_connectedTick) / 1000 : 0);
     s_connectedTick = 0;
     s_fConnecting = FALSE;
+    if (s_plane.Running()) {
+        TakeFrames();
+        s_plane.Stop();
+    }
     PostMessage(s_hMain, WM_APP_ENDED, 0, 0);
 }
 
@@ -667,6 +752,12 @@ static BOOL Connect(void)
     if (!LogHr("IMsRdpClientAdvancedSettings7", hr)) return FALSE;
     hr = pAdv->put_RDPPort(s_port);
     LogHr("EnableAutoReconnect", pAdv->put_EnableAutoReconnect(VARIANT_FALSE));
+    if (s_compress >= 0) LogHr("Compress", pAdv->put_Compress(s_compress));
+    {
+        LONG compress = -1;
+        pAdv->get_Compress(&compress);
+        Log("RDP compression: %ld", compress);
+    }
     LogHr("AuthenticationLevel", pAdv->put_AuthenticationLevel(0));
     LogHr("AudioRedirectionMode", pAdv->put_AudioRedirectionMode(2));      // no sound
     LogHr("RedirectClipboard", pAdv->put_RedirectClipboard(VARIANT_FALSE));
@@ -717,9 +808,8 @@ static void LogSummary(void)
         s_splash.Messages(), (unsigned)s_splash.Objects(), s_session.Heartbeats());
     for (it = s_splash.MessageCounts().begin(); it != s_splash.MessageCounts().end(); ++it)
         Log("  %6lu x %s %ld", it->second, it->first.first.c_str(), it->first.second);
-    Log("M3 scene data: %s", s_splash.Connected() && s_splash.Messages() != 0 ? "YES" : "NO");
-    if (s_record != NULL) fflush(s_record);
-    FlushFileBuffers(s_hLog);
+    LogFrames("in total", s_total);
+    Log("M4 user interface drawn: %s", s_total.frames != 0 ? "YES" : "NO");
 }
 
 //------------------------------------------------------------------------------
@@ -741,6 +831,149 @@ static void Layout(void)
     }
 }
 
+static const char *Describe(HWND h, char *text)
+{
+    WCHAR name[40];
+
+    name[0] = 0;
+    if (h != NULL) GetClassName(h, name, 40);
+    name[39] = 0;
+    sprintf(text, "%p %ls", h, h == NULL ? L"none" : name);
+    return text;
+}
+
+// The keyboard belongs to the RDP control. When this window gets it instead,
+// for example after another one was in front, give it back.
+static void CheckFocus(void)
+{
+    static HWND s_hControlFocus, s_hLastFocus, s_hLastFront;
+    static BOOL s_fKnown;
+    HWND focus = GetFocus(), front = GetForegroundWindow();
+    char a[80], b[80];
+
+    if (!s_fKnown || focus != s_hLastFocus || front != s_hLastFront) {
+        Log("focus: %s; foreground: %s; main window %p", Describe(focus, a), Describe(front, b), s_hMain);
+        s_fKnown = TRUE;
+        s_hLastFocus = focus;
+        s_hLastFront = front;
+    }
+    if (focus != NULL && s_hView != NULL && IsChild(s_hView, focus)) s_hControlFocus = focus;
+    else if (front == s_hMain && s_connectedTick != 0 && s_hControlFocus != NULL && IsWindow(s_hControlFocus)) {
+        Log("focus: back to the RDP control");
+        SetFocus(s_hControlFocus);
+    }
+}
+
+static BOOL Pressed(int key)
+{
+    return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
+// Asks the keyboard itself, so that this works whatever the other threads and
+// the focus do
+static DWORD WINAPI KeysThread(LPVOID)
+{
+    static const int KEYS[] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_BACK };
+    BOOL fScroll = FALSE, fNow, fKey = FALSE;
+    int i;
+
+    while (!s_fExitKeys && (!Pressed(VK_CONTROL) || !Pressed(VK_MENU) || !Pressed('Q'))) {
+        fNow = Pressed(VK_SCROLL);
+        if (fNow && !fScroll) s_plane.Show(!s_plane.Visible());
+        fScroll = fNow;
+        fNow = FALSE;
+        for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++) if (Pressed(KEYS[i])) fNow = TRUE;
+        if (fNow && !fKey && s_keyTick == 0) InterlockedExchange((LONG *)&s_keyTick, (LONG)(GetTickCount() | 1));
+        fKey = fNow;
+        if (InterlockedExchange((LONG *)&s_fPinged, 1) == 0 &&
+            !PostMessage(s_hMain, WM_APP_PING, 0, (LPARAM)GetTickCount())) InterlockedExchange((LONG *)&s_fPinged, 0);
+        if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
+    }
+    s_plane.Show(false);
+    PostMessage(s_hMain, WM_CLOSE, 0, 0);
+    for (i = 0; i < EXIT_MS / KEYS_MS; i++) if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
+    // Nobody reacts
+    s_log.WaitWritten(2000);
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+
+// How busy the processors and this program's threads were since the last call
+static void LogLoad(void)
+{
+    typedef BOOL (WINAPI *GETIDLE)(DWORD, LPDWORD);
+    typedef HANDLE (WINAPI *SNAPSHOT)(DWORD, DWORD);
+    typedef BOOL (WINAPI *CLOSESNAPSHOT)(HANDLE);
+    typedef BOOL (WINAPI *WALK)(HANDLE, LPTHREADENTRY32);
+    static const DWORD MAX_CPUS = 8, MAX_THREADS = 64;
+    static GETIDLE s_getIdle;
+    static SNAPSHOT s_snapshot;
+    static CLOSESNAPSHOT s_closeSnapshot;
+    static WALK s_walkFirst, s_walkNext;
+    static DWORD s_last, s_cpus, s_idle[MAX_CPUS], s_ids[MAX_THREADS], s_used[MAX_THREADS], s_mainThread;
+    static BOOL s_fReady;
+    DWORD now = GetTickCount(), elapsed = now - s_last, i, idle, used, part;
+    FILETIME created, ended, kernel, user;
+    THREADENTRY32 entry;
+    HANDLE list, thread;
+    std::string text = "load: idle";
+    char part_[64];
+
+    if (!s_fReady) {
+        HMODULE core = GetModuleHandle(L"coredll.dll"), help = LoadLibrary(L"toolhelp.dll");
+        s_getIdle = (GETIDLE)GetProcAddress(core, L"CeGetIdleTimeEx");
+        s_cpus = CeGetTotalProcessors();
+        if (s_cpus > MAX_CPUS) s_cpus = MAX_CPUS;
+        if (help != NULL) {
+            s_snapshot = (SNAPSHOT)GetProcAddress(help, L"CreateToolhelp32Snapshot");
+            s_closeSnapshot = (CLOSESNAPSHOT)GetProcAddress(help, L"CloseToolhelp32Snapshot");
+            s_walkFirst = (WALK)GetProcAddress(help, L"Thread32First");
+            s_walkNext = (WALK)GetProcAddress(help, L"Thread32Next");
+        }
+        s_mainThread = GetCurrentThreadId();
+    }
+    if (elapsed == 0) return;
+    for (i = 0; i < s_cpus && s_getIdle != NULL; i++) {
+        if (!s_getIdle(i + 1, &idle)) break;
+        part = (idle - s_idle[i]) * 100 / elapsed;
+        s_idle[i] = idle;
+        sprintf(part_, " %lu%%", part);
+        text += part_;
+    }
+    text += " per processor; threads:";
+    list = s_snapshot != NULL && s_closeSnapshot != NULL && s_walkFirst != NULL && s_walkNext != NULL
+        ? s_snapshot(TH32CS_SNAPTHREAD, 0) : INVALID_HANDLE_VALUE;
+    if (list != INVALID_HANDLE_VALUE) {
+        entry.dwSize = sizeof(entry);
+        if (s_walkFirst(list, &entry)) do {
+            if (entry.th32OwnerProcessID != GetCurrentProcessId()) continue;
+            thread = OpenThread(THREAD_ALL_ACCESS, FALSE, entry.th32ThreadID);
+            if (thread == NULL) continue;
+            if (GetThreadTimes(thread, &created, &ended, &kernel, &user)) {
+                // 32 bits of 100 ns are 7 minutes; only the difference counts
+                used = kernel.dwLowDateTime + user.dwLowDateTime;
+                for (i = 0; i < MAX_THREADS && s_ids[i] != 0 && s_ids[i] != entry.th32ThreadID; i++) ;
+                if (i < MAX_THREADS) {
+                    part = (used - s_used[i]) / 100 / elapsed;
+                    s_ids[i] = entry.th32ThreadID;
+                    s_used[i] = used;
+                    if (part >= 2) {
+                        if (s_ids[i] == s_mainThread) sprintf(part_, " main %lu%%", part);
+                        else if (s_ids[i] == s_plane.ThreadId()) sprintf(part_, " drawing %lu%%", part);
+                        else sprintf(part_, " %08lX %lu%%", s_ids[i], part);
+                        text += part_;
+                    }
+                }
+            }
+            CloseHandle(thread);
+        } while (s_walkNext(list, &entry));
+        s_closeSnapshot(list);
+    }
+    if (s_fReady) Log("%s", text.c_str());      // the first time there is nothing to compare with
+    s_fReady = TRUE;
+    s_last = now;
+}
+
 static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
@@ -752,6 +985,24 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         SendQueued((SENDITEM *)lParam);
         return 0;
 
+    case WM_APP_PING:
+        if (GetTickCount() - (DWORD)lParam > s_heldWorst) s_heldWorst = GetTickCount() - (DWORD)lParam;
+        InterlockedExchange((LONG *)&s_fPinged, 0);
+        return 0;
+
+    case WM_APP_LOG:
+        Log("%s", ((std::string *)lParam)->c_str());
+        delete (std::string *)lParam;
+        return 0;
+
+    case WM_HOTKEY:             // the other way for KeysThread to know
+        s_fExitKeys = TRUE;
+        return 0;
+
+    case WM_SETFOCUS:
+        CheckFocus();
+        return 0;
+
     case WM_APP_ENDED:
         LogSummary();
         if (s_fClosing) DestroyWindow(hWnd);
@@ -761,20 +1012,23 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         if (wParam == TIMER_CLOSE) {
             Log("no OnDisconnected within %d ms, closing anyway", CLOSE_TIMEOUT_MS);
             DestroyWindow(hWnd);
+        } else if (wParam == TIMER_FOCUS) {
+            CheckFocus();
         } else if (wParam == TIMER_HELLO) {
             // Normally the PC speaks first on splash and we answer. If it
             // waits for us, as the specification says, start ourselves.
             KillTimer(hWnd, TIMER_HELLO);
             if (s_state[CHANNEL_SPLASH].received == 0) {
                 Log("nothing on splash yet, sending our handshake first");
-                s_splash.SayHello();
+                if (s_plane.Start(&s_splash, &s_scene, s_width, s_height, s_fDisplay != FALSE)) s_plane.SayHello();
             }
         } else if (s_connectedTick != 0) {
-            Log("connected for %lu s; heartbeats %lu; scene: %lu KB, %lu messages, %u objects, %u KB of data",
-                (GetTickCount() - s_connectedTick) / 1000, s_session.Heartbeats(),
-                s_state[CHANNEL_SPLASH].bytes / 1024, s_splash.Messages(), (unsigned)s_splash.Objects(),
-                (unsigned)(s_splash.DataBytes() / 1024));
-            FlushFileBuffers(s_hLog);
+            UiPlaneStats now = TakeFrames();
+            LogKeys();
+            LogLoad();
+            Log("connected for %lu s; heartbeats %lu; scene: %lu KB, %lu messages, %u objects, %u KB of data, %u KB waiting",
+                (GetTickCount() - s_connectedTick) / 1000, s_session.Heartbeats(), s_state[CHANNEL_SPLASH].bytes / 1024,
+                now.messages, (unsigned)now.objects, (unsigned)(now.dataBytes / 1024), (unsigned)(now.waitingBytes / 1024));
         }
         return 0;
 
@@ -795,6 +1049,8 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_ALIVE);
         KillTimer(hWnd, TIMER_CLOSE);
         KillTimer(hWnd, TIMER_HELLO);
+        KillTimer(hWnd, TIMER_FOCUS);
+        s_plane.Stop();
         DestroyControl();
         PostQuitMessage(0);
         return 0;
@@ -835,14 +1091,21 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
 {
     WCHAR path[MAX_PATH];
     MSG msg;
+    HANDLE hKeys;
 
     s_startTick = GetTickCount();
     ExePath(L"m1rdp.log", path);
-    s_hLog = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    s_log.Open(path, THREAD_PRIORITY_NORMAL);
 
     if (!CreateWindows(hInst)) return 1;
     Log("m1rdp built " __DATE__ " " __TIME__);
-    if (s_hLog == INVALID_HANDLE_VALUE) Log("ERROR cannot write %ls", path);
+    if (!s_log.IsOpen()) Log("ERROR cannot write %ls", path);
+
+    s_hKeysEnd = CreateEvent(NULL, TRUE, FALSE, NULL);
+    hKeys = CreateThread(NULL, 0, KeysThread, NULL, 0, NULL);
+    if (hKeys != NULL) SetThreadPriority(hKeys, THREAD_PRIORITY_ABOVE_NORMAL);
+    SetTimer(s_hMain, TIMER_FOCUS, FOCUS_MS, NULL);
+    if (!RegisterHotKey(s_hMain, 1, MOD_CONTROL | MOD_ALT, 'Q')) Log("no hot key (%lu)", GetLastError());
 
     if (LogHr("CoInitializeEx", CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
         if (ReadSettings() && CreateControl() && Connect()) SetTimer(s_hMain, TIMER_ALIVE, ALIVE_MS, NULL);
@@ -854,7 +1117,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         }
         CoUninitialize();
     }
-    if (s_record != NULL) fclose(s_record);
-    if (s_hLog != INVALID_HANDLE_VALUE) CloseHandle(s_hLog);
+    SetEvent(s_hKeysEnd);
+    if (hKeys != NULL) {
+        WaitForSingleObject(hKeys, INFINITE);
+        CloseHandle(hKeys);
+    }
+    CloseHandle(s_hKeysEnd);
+    s_record.Close();
+    s_log.Close();
     return 0;
 }

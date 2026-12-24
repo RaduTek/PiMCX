@@ -233,6 +233,14 @@ static void TestSplash(size_t chunk)
         s.Receive((const unsigned char *)bad.data(), bad.size());
     }
 
+    // A long chain of batches; the first one comes first
+    string chain = info + Buffer(1000, 0, BatchOf(0, first, 3));
+    for (i = 1; i < 300; i++) chain += Buffer((unsigned long)(1000 + i), 0, BatchOf((unsigned long)(999 + i), second, 1));
+    chain += Buffer(0, 1, BatchOf(1299, second, 2));
+    s.Init(&h, s_big);
+    s.Receive((const unsigned char *)chain.data(), chain.size());
+    CHECK(!s.HasFailed() && Count(s, "Splash::Visual", 12) == 300 && s.DataBytes() == 0 && s.Objects() == 0);
+
     // A buffer that names itself as its predecessor
     string self = Buffer(400, 0, BatchOf(400, second, 0));
     self = info + self + Buffer(0, 1, BatchOf(400, second, 0));

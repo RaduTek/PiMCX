@@ -64,6 +64,24 @@ static string Setting(const string &text, const char *name)
     return string();
 }
 
+// The lines of an m1rdp.ini that a new connection does not replace: settings
+// that were added by hand
+static string OtherSettings(const string &text)
+{
+    static const char *const REPLACED[] = { "Host=", "Port=", "User=", "Password=" };
+    string line, others;
+    size_t pos = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0, end, i;
+
+    for (; pos < text.size(); pos = end + 1) {
+        end = text.find_first_of("\r\n", pos);
+        if (end == string::npos) end = text.size();
+        line = text.substr(pos, end - pos);
+        for (i = 0; i < 4; i++) if (_strnicmp(line.c_str(), REPLACED[i], strlen(REPLACED[i])) == 0) break;
+        if (i == 4 && !line.empty()) others += line + "\r\n";
+    }
+    return others;
+}
+
 PairApp::PairApp()
     : m_fNewKey(false)
 {
@@ -151,12 +169,13 @@ void PairApp::OnPairingFailed(const char *reason)
 
 void PairApp::OnExperience(const Experience &e)
 {
-    string port = Decimal((unsigned long)e.port);
+    string port = Decimal((unsigned long)e.port), old;
 
     OnLog("*** CREDENTIALS received, signature valid: " + e.address + " port " + port + ", user " + e.user +
         ", password of " + Decimal((unsigned long)e.password.size()) + " characters");
+    ReadFileText(m_folder + "\\m1rdp.ini", &old);
     if (!WriteFileText(m_folder + "\\m1rdp.ini", "Host=" + e.address + "\r\nPort=" + port + "\r\nUser=" + e.user +
-            "\r\nPassword=" + e.password + "\r\n")) {
+            "\r\nPassword=" + e.password + "\r\n" + OtherSettings(old))) {
         OnLog("ERROR cannot write m1rdp.ini");
         return;
     }

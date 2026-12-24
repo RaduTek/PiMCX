@@ -56,6 +56,29 @@ Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
   for each, just before its only use, and waits for LocalDataBufferCallback_OnComplete: without it, it did
   not free any of 294 buffers; with it, it destroyed all 90 of the next run. Batches in data buffers (predicates) have no owner and are used once.
 - The start and some menus took 20 MB in 50 s, nearly all of it pictures.
+- Going back to a page sends all its pictures again (11 MB for the music library), and their data arrives before the
+  messages that show the page. The PC keeps no list of what the extender already had.
+- Pictures are 0xAARRGGBB in the byte order of the messages (A, R, G, B with `BIG`=1), alpha not premultiplied.
+- The scene is 1365x768, scaled to 1280x720 by a visual near the root. Positions have z = 0, except that a
+  page moves back to z = 120 while its menu is open. Rotations
+  are in radians (the specification says degrees), mostly around the z axis (positive: clockwise). Details pages
+  tilt into view around the x axis, from 25 degrees to 0; x is assumed to go right, y down and z away from the viewer.
+- A width or height of -1 in Surface_Draw means all of it: of the image in the source, of the visual in the target.
+- HostWindow_SetPerspectiveSettings comes twice at the start: nearest plane 2, eye -10, then 2 and -4. The unit is
+  unknown; `core/scene` assumes half the height of the screen.
+- Children are drawn from the bottom of the list to the top; destroying a visual takes it off the screen, while
+  surfaces and gradients are destroyed when visuals still draw them. Visual_SetContent empties the builder.
+- Width and height -1 in a target rectangle mean the size of the visual.
+- Keyframes play in the order of their times, not of their indexes: the PC adds the one at time 0 last. The
+  curve of a keyframe is for the way to the next one.
+- Animation message 31 sets the number of repeats (0 = play once, 0xFFFFFFFF = for ever); the specification has it
+  as 30. The PC never destroyed an animation, probably because we did not send LocalAnimationCallback_OnComplete.
+- A batch names the data buffer that comes before it. Large updates are long chains: 18 batches for a music library.
+- A gradient's colour mask selects what the gradient changes: with 0 it has no effect. Media Center animates it, for
+  example for buttons (0, 0x00FFFFFF for half a second, 0) and page transitions (0xFF000000).
+- Gradient_Push and Gradient_Pop are used in different visuals, in the music library for example.
+- Animation message 25 (not in the specification, no arguments) is sent to animations that repeat for ever; we
+  take it as a stop with the command that was set before.
 - `SOU`=0 does not stop the PC from creating UI sounds on this channel.
 
 ## Pairing

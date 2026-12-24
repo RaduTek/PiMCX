@@ -14,6 +14,7 @@ exit /b %ERRORLEVEL%
 call :dslr || exit /b 1
 call :pairing || exit /b 1
 call :session || exit /b 1
+call :scene || exit /b 1
 exit /b 0
 
 :dslr
@@ -26,6 +27,10 @@ exit /b %ERRORLEVEL%
 
 :session
 call :test session "%CORE%\session.cpp" "%CORE%\splash.cpp" "%CORE%\dslr.cpp"
+exit /b %ERRORLEVEL%
+
+:scene
+call :test scene "%CORE%\scene.cpp" "%CORE%\raster.cpp" "%CORE%\splash.cpp"
 exit /b %ERRORLEVEL%
 
 :test
