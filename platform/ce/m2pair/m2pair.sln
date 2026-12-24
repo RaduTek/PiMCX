@@ -1,0 +1,22 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 10.00
+# Visual Studio 2008
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "m2pair", "m2pair.vcproj", "{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|RaspiCE_Pi2 (ARMv4I) = Debug|RaspiCE_Pi2 (ARMv4I)
+		Release|RaspiCE_Pi2 (ARMv4I) = Release|RaspiCE_Pi2 (ARMv4I)
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Debug|RaspiCE_Pi2 (ARMv4I).ActiveCfg = Debug|RaspiCE_Pi2 (ARMv4I)
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Debug|RaspiCE_Pi2 (ARMv4I).Build.0 = Debug|RaspiCE_Pi2 (ARMv4I)
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Debug|RaspiCE_Pi2 (ARMv4I).Deploy.0 = Debug|RaspiCE_Pi2 (ARMv4I)
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Release|RaspiCE_Pi2 (ARMv4I).ActiveCfg = Release|RaspiCE_Pi2 (ARMv4I)
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Release|RaspiCE_Pi2 (ARMv4I).Build.0 = Release|RaspiCE_Pi2 (ARMv4I)
+		{4E0F2C6B-93A1-4D7C-8B25-6C1D9A7F3E52}.Release|RaspiCE_Pi2 (ARMv4I).Deploy.0 = Release|RaspiCE_Pi2 (ARMv4I)
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

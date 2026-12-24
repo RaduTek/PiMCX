@@ -29,12 +29,37 @@ Confirmed with `m1rdp` on the Pi:
   (initialization error) about 6 s after connecting. With both answered, the shell starts and the
   session stays up.
 - With `GDI`=1 and `RUI`=0 Media Center draws its UI as ordinary RDP graphics and takes RDP mouse and
-  keyboard input. It then sent nothing on `avctrl` or `splash`; no playback was tried.
+  keyboard input. It sent nothing on `avctrl` or `splash` until media was
+  started.
+- Starting media makes the PC create three services on `avctrl` (classes `18C7C708-C529-4639-A846-5847F31B1E83`,
+  `077BFD3A-7028-4913-BD14-53963DC37754`, `B707AF79-CA99-42D1-8C60-469FE112001E`) and call function 0 of the
+  second with the string `XspHostAddress`. `m1rdp` answered "unknown function"; the PC then made no further
+  media calls.
 
 Session service on `McxSess` (MS-DSMN): class ID `a30dc60e-1e2c-44f2-bfd1-17e51c0cdf19`.
 
 ## Pairing
-The extender shows a PIN that the user types in Media Center, Settings > Extenders. M0 paired with
+The extender shows a PIN that the user types in Media Center, Settings > Extenders. The PC finds the
+extender by SSDP (it searches for `urn:schemas-microsoft-com:device:MediaCenterExtender:1`), reads its
+UPnP descriptions and then calls two SOAP services. Checked against the M0 capture:
+- **Setup key:** 8 digits, but only the first four are the PIN (OTP) of the trust exchange. The next three
+  are derived from the root device's UDN, `uuid:` included and in lower case: start with 0, for each
+  character rotate left by 13 bits (32-bit) and add it; then modulo 997, plus 2. The last is a check digit
+  as in a WPS PIN. Media Center refuses other keys as invalid without contacting the device. Real
+  Media Center accepted keys made this way.
+- **Trust (MS-DTAG):** Exchange, four rounds of Commit and Validate, Confirm. The authenticators are
+  computed exactly as the specification says; a round's number appears once in the text, not twice.
+- Certificates travel as base64 of `00 00 01 00`, the DER size (2 bytes, big-endian) and the DER. The
+  authenticators use that base64 text.
+- **Credentials (MS-RXAD):** AcquireNonce, then Advertise, about 13 s after Confirm and again whenever
+  the extender reappears. It carries `xsp://<PC>:3390/`, the user name and a password encrypted to the
+  device certificate (RSA-OAEP, SHA-1).
+- Advertise is signed with the PC's certificate: RSA-PSS (SHA-1, 20-byte salt) over the action name
+  followed by all argument values except Signature and HostCertificate, unescaped, in UTF-8.
+- The device certificate names the device's UUID as a `URI:uuid:...` alternative name and has the key
+  usages client authentication and 1.3.6.1.4.1.311.10.5.12.
+
+M0 paired with
 SoftSled2's own CA: its root certificate installed on the PC, and the PC's `Mcx2Prov.exe` replaced
 with SoftSled2's patched version. Pairing with an unmodified PC has not been demonstrated.
 

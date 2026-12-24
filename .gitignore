@@ -22,6 +22,9 @@ Release/
 *.cer
 *.crt
 
+# Extender identity made by tools/make-certs.ps1 (private keys)
+/tools/certs/
+
 # Test settings with credentials (commit only *.ini.example)
 *.ini
 

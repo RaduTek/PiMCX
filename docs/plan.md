@@ -9,7 +9,7 @@ native in the BSP.
 |---|---|---|---|
 | M0 | Reference: SoftSled2 against a Windows 7 PC | Session works, traffic captured | Done 2026-12-24 |
 | M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Done 2026-12-24 on the Pi 3 with `platform/ce/m1rdp`: UI drawn through RDP (GDI mode), mouse and keyboard work, 202 s until closed by the user |
-| M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | |
+| M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | Done 2026-12-24 on the Pi 3 with `platform/ce/m2pair`: found, paired, and `m1rdp` held a session with the received credentials until it was closed from Media Center (396 s) |
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote | |
@@ -25,7 +25,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - **RDP:** `mstscax` first. Fallback: a small client of our own in `core/` (standard RDP security,
   static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
   desktop, so M1's result decides how much of the session code is portable.
-- **Pairing:** our own small SSDP/HTTP/SOAP server.
+- **Pairing:** our own small SSDP/HTTP/SOAP server (`core/upnp`, `core/pairing`, sockets in
+  `platform/shared`). The device has a certificate from the user's own private CA
+  (`tools/make-certs.ps1`), which has to be installed on the PC.
 - **Media:** RTSP/RTP into `vcmmal`, shown on the video overlay; audio is the master clock.
 
 ## Open questions
@@ -35,6 +37,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   visible in the M0 UDP capture.
 - Can the capabilities we advertise make Media Center send H.264 directly?
 - Is software composition fast enough on the Pi 1? Fallbacks: fewer animations, or a 960x540 UI.
-- Which crypto does CE's `wincrypt` provide for the pairing steps?
+- Does the PC's original `Mcx2Prov.exe` accept our certificate once our CA and its revocation list are
+  installed? SoftSled2's certificates have no revocation list, which is why it needs a patched one.
 
 DRM-protected recordings are out of scope.

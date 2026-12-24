@@ -11,7 +11,7 @@ RDP. PiMCX itself will use remote rendering (`RUI`) instead.
 Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
 
 ## Run
-1. The PC must already be paired. Until M2 the credentials come from SoftSled2's `Config.xml` (next to
+1. The PC must already be paired. `m2pair` writes a complete `m1rdp.ini`. Without it, the credentials come from SoftSled2's `Config.xml` (next to
    `SoftSled.exe`): `RdpLoginHost`, `RdpLoginUserName`, `RdpLoginPassword`.
 2. Copy `m1rdp.ini.example` to `m1rdp.ini` next to `m1rdp.exe` on the device and fill them in. In
    `Config.xml`, `&amp;` stands for `&`, `&lt;` for `<` and `&gt;` for `>`. The file holds a password:
