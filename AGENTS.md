@@ -24,14 +24,15 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - `tests/`: small sanitised test data and tests.
 
 ## Toolchains
-- Device: Visual Studio 2008 (in the CEonPi build VM), planned as a Smart Device project against an
-  SDK exported from the RaspiCE OS design, for ARMV6 (Pi 1/Zero) and ARMV7 (Pi 3). Neither the SDK nor
-  the project exists yet.
-- Desktop: Visual Studio 2019 on the host PC.
+- Device: Visual Studio 2008 (in the CEonPi build VM), Smart Device projects against the SDK
+  `RaspiCE_Pi2`, exported from the RaspiCE OS design's `raspi2 ARMV7 Release` configuration. Visual
+  Studio labels it "ARMv4I"; that is only its name for ARM device platforms. No Pi 1 (ARMV6) SDK yet.
+- Desktop: Visual Studio 2019 on the host PC. `tests\run.bat` builds and runs the tests.
 - `core/` must compile with both. So no C99 in `.c` files (declarations at the start of a block) and
   no C++11 (`auto`, lambdas, `nullptr`, range `for`, `<stdint.h>`).
-- The coding agent can build and run the desktop side on the host. It cannot build or run
-  the device side: the user does that and reports results.
+- The coding agent can build and run the desktop side on the host. It can compile-check device code
+  there with the CE 7 compiler (`Z:\sdk\bin\i386\arm`), but the user builds the device projects, runs
+  them and reports results.
 
 ## Rules
 - Never commit private keys, certificates with keys, credentials, or raw captures (they can contain

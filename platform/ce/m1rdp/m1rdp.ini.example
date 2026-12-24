@@ -1,0 +1,12 @@
+; Copy to m1rdp.ini next to m1rdp.exe on the device and fill in the values.
+; Never commit the filled-in file.
+Host=
+User=
+Password=
+Port=3390
+Width=1280
+Height=720
+; 1 = put a channel header in front of our replies (what SoftSled2 does)
+Wrap=1
+; Capabilities to answer with "yes"; leave out for the built-in list
+;Caps=GDI,REM,WID

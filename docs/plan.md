@@ -8,7 +8,7 @@ native in the BSP.
 | | Goal | Passes when | State |
 |---|---|---|---|
 | M0 | Reference: SoftSled2 against a Windows 7 PC | Session works, traffic captured | Done 2026-12-24 |
-| M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Next |
+| M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Done 2026-12-24 on the Pi 3 with `platform/ce/m1rdp`: UI drawn through RDP (GDI mode), mouse and keyboard work, 202 s until closed by the user |
 | M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | |
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | |

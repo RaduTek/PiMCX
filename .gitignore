@@ -22,6 +22,9 @@ Release/
 *.cer
 *.crt
 
+# Test settings with credentials (commit only *.ini.example)
+*.ini
+
 # Raw captures: may hold account data; commit only sanitised extracts
 *.pcap
 *.pcapng
