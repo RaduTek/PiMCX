@@ -6,6 +6,8 @@
 //
 #include "filewriter.h"
 
+#define BLOCK_BYTES         (256 * 1024)
+
 FileWriter::FileWriter()
     : m_waiting(0), m_flush(false), m_end(false), m_file(INVALID_HANDLE_VALUE), m_event(NULL), m_thread(NULL)
 {
@@ -93,6 +95,7 @@ DWORD WINAPI FileWriter::ThreadProc(LPVOID param)
 void FileWriter::Run()
 {
     std::vector<std::string *> items;
+    std::string block;
     DWORD written;
     bool end, flush;
     size_t i, size;
@@ -107,9 +110,13 @@ void FileWriter::Run()
         LeaveCriticalSection(&m_lock);
         size = 0;
         for (i = 0; i < items.size(); i++) {
-            WriteFile(m_file, items[i]->data(), (DWORD)items[i]->size(), &written, NULL);
+            // Together, because every small write costs as much as a large one
+            block += *items[i];
             size += items[i]->size();
             delete items[i];
+            if (block.size() < BLOCK_BYTES && i + 1 < items.size()) continue;
+            WriteFile(m_file, block.data(), (DWORD)block.size(), &written, NULL);
+            block.erase();
         }
         items.clear();
         if (flush) FlushFileBuffers(m_file);

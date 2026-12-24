@@ -26,6 +26,30 @@ struct UiPlaneStats
     bool connected;
 };
 
+// Threads for the other processors; the caller works, too
+class DrawWorkers : public SceneWorkers
+{
+public:
+    DrawWorkers();
+    ~DrawWorkers() { Stop(); }
+    void Start(int priority, int threads);  // the caller included; 0: one per processor
+    void Stop();
+    virtual int Count() const { return m_count + 1; }
+    virtual void Run(void (*work)(void *context, int part), void *context, int parts);
+
+private:
+    static DWORD WINAPI ThreadProc(LPVOID param);
+    void Work();
+
+    enum { MAX_WORKERS = 7 };
+    HANDLE m_threads[MAX_WORKERS], m_wake, m_done;
+    int m_count, m_parts;
+    void (*m_work)(void *context, int part);
+    void *m_context;
+    volatile LONG m_next, m_busy;
+    volatile bool m_end;
+};
+
 class UiPlane
 {
 public:
@@ -42,6 +66,7 @@ public:
 
     void Receive(const BYTE *data, size_t size);    // returns at once
     void SayHello();                                // see Splash
+    void SetThreads(int threads) { m_threads = threads; }   // for drawing, before Start; 0: one per processor
     void Show(bool visible) { m_wanted = visible; }
     bool Visible() const { return m_wanted; }
     UiPlaneStats TakeStats();                       // sums since the last call
@@ -58,6 +83,8 @@ private:
 
     Splash *m_splash;
     Scene *m_scene;
+    DrawWorkers m_workers;
+    int m_threads;
     CRITICAL_SECTION m_lock;                // for the next three and m_stats only
     std::vector<Packet *> m_packets;
     size_t m_waiting;

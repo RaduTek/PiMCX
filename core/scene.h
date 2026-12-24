@@ -25,6 +25,16 @@ struct SceneMatrix;
 struct SceneAnimation;
 struct SceneGradient;
 
+// Runs work(context, 0 .. parts - 1) in any order, on several processors if
+// there are any, and returns when all of it is done
+class SceneWorkers
+{
+public:
+    virtual ~SceneWorkers() {}
+    virtual int Count() const = 0;          // how many parts can run at the same time
+    virtual void Run(void (*work)(void *context, int part), void *context, int parts) = 0;
+};
+
 class Scene : public SplashSink
 {
 public:
@@ -32,6 +42,7 @@ public:
     virtual ~Scene();
     // host: gets the replies (through splash) and log lines
     void Init(Splash *splash, SplashHost *host);
+    void SetWorkers(SceneWorkers *workers) { m_workers = workers; }     // NULL: none
 
     // SplashSink
     virtual void OnCreate(unsigned long id, const std::string &name);
@@ -75,9 +86,11 @@ private:
 
     Splash *m_splash;
     SplashHost *m_host;
+    SceneWorkers *m_workers;
     std::map<unsigned long, SceneObject *> m_objects;
     std::vector<SceneAnimation *> m_playing;
     std::vector<RasterItem> m_items, m_last;
+    std::vector<RasterScratch> m_scratch;   // for every band
     std::vector<std::pair<const SceneObject *, RasterGradient> > m_pushed;  // while collecting
     std::set<std::pair<std::string, long> > m_unknown;
     std::vector<unsigned long> m_cursorVisuals, m_cursorShow, m_cursorHide;

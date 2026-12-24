@@ -19,7 +19,8 @@ Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and 
    behind it.
 3. Copy `m1rdp.log` back, and `m1rdp.splash` if there is one.
 
-With `Record=1` in `m1rdp.ini`, `m1rdp.splash` is a recording of the scene data (192 MB at most). It holds everything Media Center showed,
+With `Record=1` in `m1rdp.ini`, `m1rdp.splash` is a recording of the scene data (192 MB at most). After the session a bar
+at the top of the screen says when it is still being saved; leave the drive in until it is gone. It holds everything Media Center showed,
 names and pictures from the library included: keep it private. On the desktop,
 `platform\win32\splashdump` prints what it contains, or draws it into bitmaps.
 

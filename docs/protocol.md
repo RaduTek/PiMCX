@@ -58,6 +58,9 @@ Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
 - The start and some menus took 20 MB in 50 s, nearly all of it pictures.
 - Going back to a page sends all its pictures again (11 MB for the music library), and their data arrives before the
   messages that show the page. The PC keeps no list of what the extender already had.
+- The PC never has more than 8 KB (5 channel chunks of 1635 bytes on the wire) unconfirmed, although CE offers a
+  receive window of 1.2 MB. So the speed is 8 KB per round trip: about 4 MB/s on a cable (1.5 ms, most of it in the
+  Pi), 1.4 MB/s over Wi-Fi. RDP compression and the Pi's processors make no difference.
 - Pictures are 0xAARRGGBB in the byte order of the messages (A, R, G, B with `BIG`=1), alpha not premultiplied.
 - The scene is 1365x768, scaled to 1280x720 by a visual near the root. Positions have z = 0, except that a
   page moves back to z = 120 while its menu is open. Rotations

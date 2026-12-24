@@ -22,6 +22,8 @@ using std::vector;
 #define MAX_AREAS       8                   // changed areas that are drawn separately
 #define FORMAT_ARGB32   0x00208888
 #define FORMAT_RGB32    0x00200888
+#define BANDS               3                // per thread that draws
+#define MIN_BAND            16              // rows
 #define ALL                 -1.0f           // width or height: of the whole visual or image
 
 enum { VISUAL = 1, BUILDER, GRADIENT, SURFACE, ANIMATION };
@@ -240,7 +242,7 @@ static void ReadRotation(const SplashArgs &args, size_t pos, float *rotation)
 }
 
 Scene::Scene()
-    : m_splash(NULL), m_host(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
+    : m_splash(NULL), m_host(NULL), m_workers(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
       m_imageBytes(0)
 {
 }
@@ -1133,12 +1135,38 @@ static void AddArea(vector<RasterRect> *areas, RasterRect r)
     areas->push_back(r);
 }
 
+struct SceneBand
+{
+    RasterFrame *frame;
+    const vector<RasterItem> *items;
+    size_t first;
+    RasterRect area;
+    int rows;                               // per band
+    bool fill;
+    unsigned int background;
+    RasterScratch *scratch;                 // for every band
+};
+
+static void DrawBand(void *context, int part)
+{
+    const SceneBand &b = *(const SceneBand *)context;
+    RasterRect r = b.area;
+    size_t i;
+
+    r.top += part * b.rows;
+    if (r.top + b.rows < r.bottom) r.bottom = r.top + b.rows;
+    if (b.fill) RasterFill(b.frame, r, b.background);
+    for (i = b.first; i < b.items->size(); i++) RasterDraw(b.frame, r, (*b.items)[i], &b.scratch[part]);
+}
+
 RasterRect Scene::Draw(RasterFrame *frame, bool all)
 {
     RasterRect screen(0, 0, frame->width, frame->height), changed;
     vector<RasterGradient> gradients;
     vector<RasterRect> areas;
     size_t i, k, first, n, m;
+    SceneBand band;
+    int height, parts;
 
     m_last.swap(m_items);
     m_items.clear();
@@ -1172,12 +1200,37 @@ RasterRect Scene::Draw(RasterFrame *frame, bool all)
         }
     }
     m_drawnBackground = m_background;
+    if (m_scratch.empty()) m_scratch.resize(1);
+    for (i = 0; i < m_items.size(); i++) {
+        for (k = 0; k < areas.size(); k++) {
+            RasterRect common = areas[k];
+            common.Clip(m_items[i].bounds);
+            if (common.Empty()) continue;
+            RasterPrepare(m_items[i], &m_scratch[0]);
+            break;
+        }
+    }
+    band.frame = frame;
+    band.items = &m_items;
+    band.background = (unsigned int)m_background;
     for (k = 0; k < areas.size(); k++) {
         // Nothing behind the last item that hides everything needs drawing
         for (first = m_items.size(); first > 0; first--) if (m_items[first - 1].Covers(areas[k])) break;
-        if (first == 0) RasterFill(frame, areas[k], (unsigned int)m_background);
-        else first--;
-        for (i = first; i < m_items.size(); i++) RasterDraw(frame, areas[k], m_items[i]);
+        band.fill = first == 0;
+        band.first = first == 0 ? 0 : first - 1;
+        band.area = areas[k];
+        height = areas[k].bottom - areas[k].top;
+        band.rows = height;
+        if (m_workers != NULL && m_workers->Count() > 1) {
+            // More bands than threads, because some have more to draw
+            band.rows = height / (m_workers->Count() * BANDS) + 1;
+            if (band.rows < MIN_BAND) band.rows = MIN_BAND;
+        }
+        parts = (height + band.rows - 1) / band.rows;
+        if (m_scratch.size() < (size_t)parts) m_scratch.resize(parts);
+        band.scratch = &m_scratch[0];
+        if (parts > 1) m_workers->Run(DrawBand, &band, parts);
+        else DrawBand(&band, 0);
         changed.Add(areas[k]);
     }
     m_last.clear();

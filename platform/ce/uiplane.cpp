@@ -20,8 +20,88 @@ static double Milliseconds()
     return now.QuadPart * 1000.0 / frequency.QuadPart;
 }
 
+DrawWorkers::DrawWorkers()
+    : m_wake(NULL), m_done(NULL), m_count(0), m_parts(0), m_work(NULL), m_context(NULL), m_next(0), m_busy(0),
+      m_end(false)
+{
+}
+
+void DrawWorkers::Start(int priority, int threads)
+{
+    int others;
+#ifdef UNDER_CE
+    others = (int)CeGetTotalProcessors() - 1;
+#else
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    others = (int)info.dwNumberOfProcessors - 1;
+#endif
+
+    if (threads > 0 && others > threads - 1) others = threads - 1;
+    if (others > MAX_WORKERS) others = MAX_WORKERS;
+    if (m_count != 0 || others < 1) return;
+    m_end = false;
+    m_wake = CreateSemaphore(NULL, 0, MAX_WORKERS, NULL);
+    m_done = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (m_wake == NULL || m_done == NULL) return;
+    while (m_count < others) {
+        m_threads[m_count] = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        if (m_threads[m_count] == NULL) break;
+        SetThreadPriority(m_threads[m_count], priority);
+        m_count++;
+    }
+}
+
+void DrawWorkers::Stop()
+{
+    int i;
+
+    m_end = true;
+    if (m_count != 0) ReleaseSemaphore(m_wake, m_count, NULL);
+    for (i = 0; i < m_count; i++) {
+        WaitForSingleObject(m_threads[i], INFINITE);
+        CloseHandle(m_threads[i]);
+    }
+    m_count = 0;
+    if (m_wake != NULL) CloseHandle(m_wake);
+    if (m_done != NULL) CloseHandle(m_done);
+    m_wake = m_done = NULL;
+}
+
+void DrawWorkers::Run(void (*work)(void *context, int part), void *context, int parts)
+{
+    m_work = work;
+    m_context = context;
+    m_parts = parts;
+    InterlockedExchange((LONG *)&m_next, 0);
+    InterlockedExchange((LONG *)&m_busy, m_count);
+    if (m_count != 0) ReleaseSemaphore(m_wake, m_count, NULL);
+    Work();
+    // Every thread has to report, or a late one could take parts of the next job
+    if (m_count != 0) WaitForSingleObject(m_done, INFINITE);
+}
+
+void DrawWorkers::Work()
+{
+    int part;
+
+    while ((part = (int)InterlockedIncrement((LONG *)&m_next) - 1) < m_parts) m_work(m_context, part);
+}
+
+DWORD WINAPI DrawWorkers::ThreadProc(LPVOID param)
+{
+    DrawWorkers *w = (DrawWorkers *)param;
+
+    for (;;) {
+        WaitForSingleObject(w->m_wake, INFINITE);
+        if (w->m_end) return 0;
+        w->Work();
+        if (InterlockedDecrement((LONG *)&w->m_busy) == 0) SetEvent(w->m_done);
+    }
+}
+
 UiPlane::UiPlane()
-    : m_splash(NULL), m_scene(NULL), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL), m_threadId(0),
+    : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL), m_threadId(0),
       m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_error("")
 {
     InitializeCriticalSection(&m_lock);
@@ -79,6 +159,10 @@ bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool di
             m_hdc = NULL;
         }
     }
+    if (m_buffers[0] != NULL) {
+        m_workers.Start(THREAD_PRIORITY_BELOW_NORMAL, m_threads);
+        m_scene->SetWorkers(&m_workers);
+    }
     m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
     m_data = CreateEvent(NULL, FALSE, FALSE, NULL);
     m_thread = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, &m_threadId);
@@ -103,6 +187,8 @@ void UiPlane::Stop()
         CloseHandle(m_thread);
         m_thread = NULL;
     }
+    if (m_scene != NULL) m_scene->SetWorkers(NULL);
+    m_workers.Stop();
     if (m_stop != NULL) CloseHandle(m_stop);
     if (m_data != NULL) CloseHandle(m_data);
     m_stop = m_data = NULL;

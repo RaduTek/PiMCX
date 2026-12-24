@@ -17,7 +17,7 @@
 
 // The frame shows the screen from (originX, originY) on
 static void Draw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item, int originX,
-    int originY, bool cached);
+    int originY, bool cached, RasterScratch *scratch);
 
 void RasterRect::Add(const RasterRect &r)
 {
@@ -381,12 +381,8 @@ void RasterFill(RasterFrame *frame, const RasterRect &area, unsigned int color)
     }
 }
 
-const unsigned int *RasterImage::Scaled(const RasterItem &item)
+static void ScaledKey(const RasterItem &item, float *key)
 {
-    float key[10];
-    RasterFrame frame;
-    RasterItem plain;
-
     key[0] = item.matrix.a;
     key[1] = item.matrix.d;
     key[2] = item.matrix.a * item.x + item.matrix.e;
@@ -397,17 +393,35 @@ const unsigned int *RasterImage::Scaled(const RasterItem &item)
     key[7] = item.srcY;
     key[8] = item.srcWidth;
     key[9] = item.srcHeight;
+}
+
+const unsigned int *RasterImage::Scaled(const RasterItem &item) const
+{
+    float key[10];
+
+    if (m_scaled.empty() || !(m_area == item.bounds)) return NULL;
+    ScaledKey(item, key);
+    return memcmp(m_key, key, sizeof(key)) == 0 ? &m_scaled[0] : NULL;
+}
+
+void RasterImage::Use(const RasterItem &item, RasterScratch *scratch)
+{
+    float key[10];
+    RasterFrame frame;
+    RasterItem plain;
+
+    ScaledKey(item, key);
     if (m_uses == 0 || !(m_area == item.bounds) || memcmp(m_key, key, sizeof(key)) != 0) {
         // Something new; worth keeping only if it comes again
         memcpy(m_key, key, sizeof(key));
         m_area = item.bounds;
         m_uses = 1;
         std::vector<unsigned int>().swap(m_scaled);
-        return NULL;
+        return;
     }
     if (m_uses < CACHE_AFTER) {
         m_uses++;
-        return NULL;
+        return;
     }
     if (m_scaled.empty()) {
         frame.width = frame.stride = m_area.right - m_area.left;
@@ -418,24 +432,33 @@ const unsigned int *RasterImage::Scaled(const RasterItem &item)
         plain.color = 0xFFFFFFFFu;
         plain.alpha = 1;
         plain.gradients.clear();
-        Draw(&frame, m_area, plain, m_area.left, m_area.top, false);
+        Draw(&frame, m_area, plain, m_area.left, m_area.top, false, scratch);
     }
-    return &m_scaled[0];
 }
 
-void RasterDraw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item)
+void RasterPrepare(const RasterItem &item, RasterScratch *scratch)
 {
-    Draw(frame, clip, item, 0, 0, true);
+    if (item.image == NULL || !item.matrix.Straight() || item.bounds.Empty() || item.srcWidth <= 0 || item.srcHeight <= 0)
+        return;
+    // At its own size there is nothing to scale
+    if (NEARLY(item.srcWidth / (item.matrix.a * item.width), 1) && NEARLY(item.srcHeight / (item.matrix.d * item.height), 1))
+        return;
+    item.image->Use(item, scratch);
+}
+
+void RasterDraw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item, RasterScratch *scratch)
+{
+    Draw(frame, clip, item, 0, 0, true, scratch);
 }
 
 static void Draw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item, int originX,
-    int originY, bool cached)
+    int originY, bool cached, RasterScratch *scratch)
 {
     RasterRect r = item.bounds;
     RasterMatrix inverse;
-    std::vector<int> columns, rows;
-    std::vector<const RasterGradient *> slanted;
-    std::vector<unsigned int> line;
+    std::vector<int> &columns = scratch->columns, &rows = scratch->rows;
+    std::vector<const RasterGradient *> &slanted = scratch->slanted;
+    std::vector<unsigned int> &line = scratch->line;
     unsigned int tint[4], solid = 0;
     float alpha = item.alpha > 1 ? 1 : item.alpha, f;
     double du, dv, eu, ev, u0, v0;
@@ -447,6 +470,10 @@ static void Draw(RasterFrame *frame, const RasterRect &clip, const RasterItem &i
     r.Clip(clip);
     r.Clip(RasterRect(originX, originY, originX + frame->width, originY + frame->height));
     if (r.Empty() || !item.matrix.Invert(&inverse)) return;
+
+    columns.clear();
+    rows.clear();
+    slanted.clear();
 
     // Gradients along the screen's axes become one factor per column and row
     for (i = 0; i < item.gradients.size(); i++) {

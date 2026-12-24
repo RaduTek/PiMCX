@@ -62,7 +62,9 @@ public:
     // The image as the item shows it (without colour, alpha and gradients), if
     // it is scaled the same way every time; NULL if not. One row is as wide as
     // the item's bounds.
-    const unsigned int *Scaled(const struct RasterItem &item);
+    const unsigned int *Scaled(const struct RasterItem &item) const;
+    // Before an item is drawn: makes the scaled image if it is worth it
+    void Use(const struct RasterItem &item, struct RasterScratch *scratch);
 
 private:
     ~RasterImage() {}
@@ -119,6 +121,19 @@ struct RasterItem
 };
 
 void RasterFill(RasterFrame *frame, const RasterRect &r, unsigned int color);
-void RasterDraw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item);
+// Memory for drawing that is used again and again, one for every thread: a heap
+// that several threads use at the same time can be very slow
+struct RasterScratch
+{
+    std::vector<int> columns, rows;
+    std::vector<unsigned int> line;
+    std::vector<const RasterGradient *> slanted;
+};
+
+// Once per frame for every item, before any is drawn
+void RasterPrepare(const RasterItem &item, RasterScratch *scratch);
+// Changes only the pixels inside of clip, so different threads can draw
+// different parts of a frame
+void RasterDraw(RasterFrame *frame, const RasterRect &clip, const RasterItem &item, RasterScratch *scratch);
 
 #endif

@@ -140,6 +140,8 @@ static void SetText(WCHAR *dst, int cch, const char *value)
     dst[cch - 1] = 0;
 }
 
+static UiPlane s_plane;             // while it runs, s_splash and s_scene are its own
+
 static void Setting(const char *name, const char *value)
 {
     if (_stricmp(name, "Host") == 0) SetText(s_host, 128, value);
@@ -150,6 +152,10 @@ static void Setting(const char *name, const char *value)
     else if (_stricmp(name, "Width") == 0) s_width = atoi(value);
     else if (_stricmp(name, "Height") == 0) s_height = atoi(value);
     else if (_stricmp(name, "Compress") == 0) s_compress = atoi(value) != 0;
+    else if (_stricmp(name, "Threads") == 0) {
+        s_plane.SetThreads(atoi(value));
+        Log("drawing threads: %d (0 = one per processor)", atoi(value));
+    }
     else if (_stricmp(name, "Wrap") == 0) s_fWrap = atoi(value) != 0;
     else if (_stricmp(name, "Caps") == 0) {
         strncpy(s_caps, value, sizeof(s_caps) - 1);
@@ -266,7 +272,6 @@ static CHost s_sessionHost;
 static Session s_session;
 static Splash s_splash;
 static Scene s_scene;
-static UiPlane s_plane;             // while it runs, s_splash and s_scene are its own
 static UiPlaneStats s_total;
 
 static void LogFrames(const char *when, const UiPlaneStats &s)
@@ -347,6 +352,7 @@ static void KeyAnswered(void)
 
     if (tick == 0) return;
     ms = GetTickCount() - tick;
+    if ((LONG)ms < 0) ms = 0;               // the tick is made odd, never 0
     s_keys++;
     s_keySum += ms;
     if (ms > s_keyWorst) s_keyWorst = ms;
@@ -1092,6 +1098,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
     WCHAR path[MAX_PATH];
     MSG msg;
     HANDLE hKeys;
+    HWND hSaving = NULL;
 
     s_startTick = GetTickCount();
     ExePath(L"m1rdp.log", path);
@@ -1123,7 +1130,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         CloseHandle(hKeys);
     }
     CloseHandle(s_hKeysEnd);
+    if (s_record.Waiting() != 0) {
+        // The other windows are gone: say why the drive must stay where it is
+        hSaving = CreateWindowEx(WS_EX_TOPMOST, L"STATIC", L"Saving the recording. Do not remove the drive yet.",
+            WS_POPUP | WS_BORDER | WS_VISIBLE | SS_CENTER, 0, 0, GetSystemMetrics(SM_CXSCREEN), 40, NULL, NULL, hInst, NULL);
+        if (hSaving != NULL) UpdateWindow(hSaving);
+    }
     s_record.Close();
     s_log.Close();
+    if (hSaving != NULL) DestroyWindow(hSaving);
     return 0;
 }
