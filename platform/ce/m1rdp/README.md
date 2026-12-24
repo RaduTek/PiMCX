@@ -1,11 +1,13 @@
 # m1rdp
 
 A Media Center session through CE's own RDP control (`mstscax.dll`). It showed for M1 that the control can
-hold a session, and is now the test program for the session (M3) and the user interface (M4): `core/session`
+hold a session, and is now the test program for the session (M3), the user interface (M4), and the remote and sounds (M5): `core/session`
 answers the control channels and asks for remote rendering, `core/splash` and `core/scene` follow the scene
 data that Media Center then sends, and `platform/ce/uiplane` draws it on the display driver's UI plane.
 
-The keyboard goes through the RDP control. Playback is refused with an error until M6.
+Keyboard and remote belong to Media Center while its interface is shown (`platform/ce/remoteinput`, `core/remote`):
+no key reaches Windows CE except volume and mute. **Scroll Lock** hides the interface and gives them back. Sounds of the
+user interface are played (`core/sounds`, `platform/ce/soundout`). Playback is refused with an error until M6.
 
 ## Build
 Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
@@ -43,6 +45,13 @@ names and pictures from the library included: keep it private. On the desktop,
 | `UI data` | Time spent on received data, and how long it had to wait at most |
 | `focus:` | Which window has the keyboard, when it changes. It has to be one of the RDP control |
 | `splash: not drawn` | A message that `core/scene` does not support |
+| `shortcuts:` | Media Center's shortcut table: command = scan codes; ... |
+| `remote: ... ready` | The keyboard hook works; there is an infrared receiver |
+| `remote: Guide` | A button was pressed (on the remote, or a keyboard's Windows, menu or media key) and sent to the PC |
+| `focus: taking the foreground back` | Another window had come to the front |
+| `remote: OK, after 3 tries` | The control refused at first; it is tried for a second |
+| `remote: button 0x..` | A button that `core/remote` does not know |
+| `sounds:` | In the summary: sounds played and failed |
 | `UI in total` | In the summary at the end: frame times of the whole session |
 
 `m1rdp.ini.example` explains the settings. The log never contains the password, but it does contain the

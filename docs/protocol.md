@@ -26,7 +26,14 @@ Confirmed with `m1rdp` on the Pi:
   function 2 (once, no arguments); MS-DSMN has the two numbers the other way round.
 - `McxSess` gets a call that MS-DSMN does not describe: function 4, 1240 bytes of arguments. According to
   SoftSled2 it is Media Center's shortcut table: version, 76 commands, 155 key codes, then a pair (command,
-  number of codes) for each command and all codes. The size fits.
+  number of codes) for each command and all codes. The size fits. Codes are PC scan codes, + 0x10000 for extended keys,
+  or + 0x1000000 for a character (digits, `*`, `#`). Logged by `m1rdp`; most agree with Microsoft's list of keyboard
+  shortcuts (MSDN bb189249). Commands: 3 Ctrl+M (music), 4 Ctrl+I (pictures), 5 Ctrl+E (videos), 6 Ctrl+Shift+S (stop),
+  7 Ctrl+R (record), 8 Ctrl+Shift+P (play), 9 Ctrl+P (pause), 10 Ctrl+Shift+B (rewind), 11 Ctrl+Shift+F (fast forward),
+  12 and 13 the media keys previous and next (E0 10, E0 19), 15 Ctrl+D (more info), 21, 22 and 26 F10, F9 and F8 (volume
+  up, down, mute), 23 Win+Alt+Enter (start), 27 Ctrl+O (recorded TV), 28 Ctrl+G (guide), 29 Ctrl+T (live TV), 30
+  Ctrl+Shift+M (DVD menu), 43 Esc (clear: in the music library it asks to delete the album), 48 Ctrl+Shift+Z (zoom),
+  54 to 58 Ctrl+Alt+T, R, G, Y, B (by their letters teletext and the coloured buttons).
 - With every capability query and function 4 refused, the PC sends ShellDisconnect with reason 2
   (initialization error) about 6 s after connecting. With both answered, the shell starts and the
   session stays up.
@@ -83,6 +90,10 @@ Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
 - Animation message 25 (not in the specification, no arguments) is sent to animations that repeat for ever; we
   take it as a stop with the command that was set before.
 - `SOU`=0 does not stop the PC from creating UI sounds on this channel.
+- Sounds: XAudSoundDevice 1 creates a buffer (ID, WAVEFORMATEX, size, then 7 and 1, meaning unknown), 0 a sound (ID,
+  buffer). SoundBuffer 0 loads a data buffer and Sound 1 plays; the PC destroys the sound right after that, so it
+  has to play on. All were 16-bit PCM, 44.1 kHz, stereo, in the byte order of the messages. Media Center has used three:
+  one of 6 s at the start, and two of 0.4 and 0.5 s in the menus.
 
 ## Pairing
 The extender shows a PIN that the user types in Media Center, Settings > Extenders. The PC finds the

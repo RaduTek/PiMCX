@@ -15,6 +15,7 @@ call :dslr || exit /b 1
 call :pairing || exit /b 1
 call :session || exit /b 1
 call :scene || exit /b 1
+call :sounds || exit /b 1
 exit /b 0
 
 :dslr
@@ -31,6 +32,10 @@ exit /b %ERRORLEVEL%
 
 :scene
 call :test scene "%CORE%\scene.cpp" "%CORE%\raster.cpp" "%CORE%\splash.cpp"
+exit /b %ERRORLEVEL%
+
+:sounds
+call :test sounds "%CORE%\sounds.cpp" "%CORE%\remote.cpp" "%CORE%\splash.cpp"
 exit /b %ERRORLEVEL%
 
 :test

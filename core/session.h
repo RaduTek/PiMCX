@@ -53,6 +53,7 @@ private:
 
     void Request(int channel, const DslrMessage &m);
     void SessionCall(int channel, const DslrMessage &m);
+    void LogShortcuts(const DslrMessage &m);
     void PropertyCall(int channel, const DslrMessage &m);
     void MediaCall(int channel, const DslrMessage &m);
     void Reply(int channel, const DslrMessage &m, unsigned long result, const std::string &params);

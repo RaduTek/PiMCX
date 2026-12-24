@@ -165,7 +165,7 @@ void Session::Request(int channel, const DslrMessage &m)
 // them the other way round
 void Session::SessionCall(int channel, const DslrMessage &m)
 {
-    unsigned long a = 0, b = 0;
+    unsigned long a = 0;
 
     switch (m.functionHandle) {
     case 0:     // ShellDisconnect
@@ -185,14 +185,41 @@ void Session::SessionCall(int channel, const DslrMessage &m)
         Reply(channel, m, DSLR_S_OK, Param(0) + Param(2177));
         break;
     case 4:     // not in the specification: Media Center's keyboard shortcuts
-        Arg(m, 1, &a);
-        Arg(m, 2, &b);
-        m_host->OnLog("McxSess: shortcut table, " + Number(a) + " commands, " + Number(b) + " key codes");
+        LogShortcuts(m);
         Reply(channel, m, DSLR_S_OK, "");
         break;
     default:
         Unknown(channel, m);
         break;
+    }
+}
+
+// Version, number of commands and of key codes; for each command its number and
+// how many codes it has; the codes, for all commands together (PC scan codes)
+void Session::LogShortcuts(const DslrMessage &m)
+{
+    unsigned long commands = 0, codes = 0, command, count, code, i, j;
+    char part[16];
+    size_t next;
+    string line;
+
+    Arg(m, 1, &commands);
+    Arg(m, 2, &codes);
+    m_host->OnLog("McxSess: shortcut table, " + Number(commands) + " commands, " + Number(codes) + " key codes");
+    if (commands > 1024 || codes > 4096 || m.argsSize < (3 + commands * 2 + codes) * 4) return;
+    next = 3 + commands * 2;
+    for (i = 0; i < commands; i++) {
+        Arg(m, 3 + i * 2, &command);
+        Arg(m, 4 + i * 2, &count);
+        line += (line.empty() ? "" : "; ") + Number(command) + " =";
+        for (j = 0; j < count && Arg(m, next, &code); j++, next++) {
+            sprintf(part, " %lX", code);
+            line += part;
+        }
+        if (line.size() > 100 || i + 1 == commands) {
+            m_host->OnLog("shortcuts: " + line);
+            line.erase();
+        }
     }
 }
 

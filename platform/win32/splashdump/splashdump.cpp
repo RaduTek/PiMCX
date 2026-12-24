@@ -12,6 +12,7 @@
 #include <vector>
 #include <windows.h>
 #include "../../../core/scene.h"
+#include "../../../core/sounds.h"
 
 #define WIDTH       1280
 #define HEIGHT      720
@@ -133,6 +134,40 @@ public:
     void OnSplashLog(const std::string &text) { printf("%9.3f %s\n", ms / 1000.0, text.c_str()); }
 };
 
+// Prints the sounds and saves each different one as a WAV file
+class Listener : public SoundHost
+{
+public:
+    Listener(const Printer *printer, const std::string &folder) : m_printer(printer), m_folder(folder) {}
+    void OnPlaySound(const SoundFormat &format, const std::string &samples)
+    {
+        size_t i;
+
+        for (i = 0; i < m_known.size() && m_known[i] != samples; i++) ;
+        printf("%9.3f sound %u, %lu channels, %lu Hz, %u bytes\n", m_printer->ms / 1000.0, (unsigned)i,
+            format.channels, format.rate, (unsigned)samples.size());
+        if (i < m_known.size()) return;
+        m_known.push_back(samples);
+        if (!m_folder.empty()) Save(i, format, samples);
+    }
+
+private:
+    void Save(size_t number, const SoundFormat &format, const std::string &samples)
+    {
+        unsigned long header[11] = { 0x46464952, 36 + (unsigned long)samples.size(), 0x45564157, 0x20746D66, 16,
+            1 | (format.channels << 16), format.rate, format.rate * format.channels * 2,
+            (format.channels * 2) | (16 << 16), 0x61746164, (unsigned long)samples.size() };
+        char name[32];
+
+        sprintf(name, "\\sound%u.wav", (unsigned)number);
+        SaveText(m_folder + name, std::string((const char *)header, sizeof(header)) + samples);
+    }
+
+    const Printer *m_printer;
+    std::string m_folder;
+    std::vector<std::string> m_known;
+};
+
 int main(int argc, char **argv)
 {
     Splash::Counts::const_iterator it;
@@ -141,6 +176,7 @@ int main(int argc, char **argv)
     unsigned long header[2], bytes = 0;
     std::string data;
     Player *player = NULL;
+    Sounds sounds;
     FILE *f;
     bool bad;
 
@@ -148,11 +184,14 @@ int main(int argc, char **argv)
         printf("usage: splashdump file.splash [folder for pictures [milliseconds between them]]\n");
         return 2;
     }
+    Listener listener(&host, argc > 2 ? argv[2] : "");
+    sounds.Init(&listener, &host);
     splash.Init(&host, true);
+    splash.SetSink(&sounds);
     if (argc > 2) {
         player = new Player(argv[2], argc > 3 ? atol(argv[3]) : 1000);
         player->scene.Init(&splash, &host);
-        splash.SetSink(&player->scene);
+        splash.SetSink(&player->scene, &sounds);
     }
     while (fread(header, 1, 8, f) == 8 && header[1] < 0x10000000) {
         data.resize(header[1]);

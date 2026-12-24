@@ -5,7 +5,7 @@
 // splash.h - the stream of rendering commands on the splash channel
 // ([MS-RRSP2]): handshake, framing, objects and the replies that keep it going
 //
-// Drawing is up to the SplashSink (scene.h).
+// Drawing and sounds are up to SplashSinks (scene.h, sounds.h).
 //
 #ifndef PIMCX_SPLASH_H
 #define PIMCX_SPLASH_H
@@ -52,6 +52,7 @@ public:
     // After OnCreate for messages that create an object
     virtual void OnMessage(const std::string &name, long number, unsigned long subject, const SplashArgs &args) = 0;
     virtual void OnImage(const SplashArgs &args, const std::string &data) = 0;     // Rasterizer_LoadRawImage
+    virtual void OnSoundData(unsigned long, const SplashArgs &, const std::string &) {}     // SoundBuffer_LoadSoundData
 };
 
 class Splash
@@ -63,7 +64,8 @@ public:
     Splash();
     // bigEndian: byte order of the messages, as announced with capability BIG
     void Init(SplashHost *host, bool bigEndian);
-    void SetSink(SplashSink *sink) { m_sink = sink; }   // optional; before the first Receive
+    // Optional; before the first Receive. Both get everything.
+    void SetSink(SplashSink *sink, SplashSink *second = NULL) { m_sinks[0] = sink; m_sinks[1] = second; }
     // Sends a message with two arguments to a callback object of the PC
     void Reply(unsigned long context, unsigned long object, long number, unsigned long arg1, unsigned long arg2);
     // The client's half of the handshake; later calls do nothing. Receive does
@@ -96,10 +98,12 @@ private:
     unsigned long ClassId(const char *name) const;
     void Consumed(unsigned long buffer);
     void DropData(unsigned long buffer);
+    void Created(unsigned long id, const std::string &name);
     void SendBuffer(unsigned long context, const std::string &message);
 
     SplashHost *m_host;
-    SplashSink *m_sink;
+    enum { SINKS = 2 };
+    SplashSink *m_sinks[SINKS];
     bool m_big, m_hello;
     State m_state;
     std::string m_in;

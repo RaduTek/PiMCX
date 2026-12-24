@@ -2,13 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3, M4)
+// m1rdp.cpp - a Media Center session through CE's RDP control (M1, M3 to M5)
 //
 // Hosts mstscax.dll, connects to the PC's extender port with the credentials
 // from m1rdp.ini and opens the extender's virtual channels. core/session
 // answers the control channels, core/splash and core/scene follow the scene
-// data, and uiplane draws it on the display driver's UI plane. Logs to the window and to m1rdp.log and records the
-// scene data in m1rdp.splash (all files next to the exe). See README.md.
+// data, and uiplane draws it on the display driver's UI plane. core/sounds and
+// soundout play the sounds, core/remote and remoteinput translate the remote's
+// buttons. Logs to the window and to m1rdp.log and records the scene data in m1rdp.splash (all files next to the exe). See README.md.
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include <windows.h>
@@ -21,20 +22,28 @@
 #include <stdarg.h>
 #include <tlhelp32.h>
 #include <vector>
+#include "../../../core/remote.h"
 #include "../../../core/session.h"
+#include "../../../core/sounds.h"
 #include "../../../core/splash.h"
 #include "../filewriter.h"
+#include "../remoteinput.h"
+#include "../soundout.h"
 #include "../uiplane.h"
 
 #define WM_APP_SEND         (WM_APP + 1)    // lParam: SENDITEM *
 #define WM_APP_ENDED        (WM_APP + 2)    // the control has disconnected
 #define WM_APP_PING         (WM_APP + 4)    // lParam: GetTickCount, from KeysThread
 #define WM_APP_LOG          (WM_APP + 3)    // lParam: std::string *, from another thread
+#define WM_APP_REMOTE       (WM_APP + 5)    // see remoteinput.h
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
 #define TIMER_HELLO         3
 #define TIMER_FOCUS         4
+#define TIMER_PRESS         5
 #define FOCUS_MS            500
+#define PRESS_RETRY_MS      20
+#define PRESS_GIVE_UP_MS    1000            // a later answer would only surprise
 #define KEYS_MS             20
 #define EXIT_MS             10000           // then the exit keys end the process
 #define HELLO_MS            10000           // see TIMER_HELLO
@@ -72,11 +81,12 @@ static int s_port = 3390, s_width = 1280, s_height = 720;
 static BOOL s_fWrap = TRUE;
 static int s_compress = -1;         // of the RDP connection; -1: as the control wants
 static char s_caps[256];             // "" = SESSION_DEFAULT_CAPS
-static BOOL s_fRecord = FALSE, s_fDisplay = TRUE;
+static BOOL s_fRecord = FALSE, s_fDisplay = TRUE, s_fSounds = TRUE;
 static DWORD s_recorded;
 
 static IUnknown *s_pControl;
 static IMsRdpClient *s_pClient;
+static IMsRdpClientNonScriptable *s_pKeys;
 static IOleObject *s_pOle;
 static IOleInPlaceObject *s_pInPlace;
 static IConnectionPoint *s_pPoint;
@@ -162,6 +172,7 @@ static void Setting(const char *name, const char *value)
         s_caps[sizeof(s_caps) - 1] = 0;
     }
     else if (_stricmp(name, "Record") == 0) s_fRecord = atoi(value) != 0;
+    else if (_stricmp(name, "Sounds") == 0) s_fSounds = atoi(value) != 0;
     else if (_stricmp(name, "Display") == 0) s_fDisplay = atoi(value) != 0;
     else Log("m1rdp.ini: unknown setting \"%.32s\" ignored", name);
 }
@@ -272,6 +283,9 @@ static CHost s_sessionHost;
 static Session s_session;
 static Splash s_splash;
 static Scene s_scene;
+static Sounds s_sounds;                     // belongs to s_plane, too
+static SoundOut s_soundOut;
+static RemoteInput s_remote;
 static UiPlaneStats s_total;
 
 static void LogFrames(const char *when, const UiPlaneStats &s)
@@ -308,7 +322,9 @@ static void StartSession(void)
     s_session.Init(&s_sessionHost, settings);
     s_splash.Init(&s_sessionHost, s_session.HasCap("BIG"));
     s_scene.Init(&s_splash, &s_sessionHost);
-    s_splash.SetSink(&s_scene);
+    s_sounds.Init(&s_soundOut, &s_sessionHost);
+    s_splash.SetSink(&s_scene, &s_sounds);
+    if (s_fSounds && !s_soundOut.Start()) Log("ERROR no thread for sounds (%lu)", GetLastError());
 }
 
 // Records: milliseconds and size (4 bytes each, little-endian), data
@@ -453,6 +469,7 @@ static void Disconnected(LONG reason)
         TakeFrames();
         s_plane.Stop();
     }
+    s_soundOut.Stop();
     PostMessage(s_hMain, WM_APP_ENDED, 0, 0);
 }
 
@@ -702,6 +719,10 @@ static void DestroyControl(void)
         s_pOle->Release();
         s_pOle = NULL;
     }
+    if (s_pKeys != NULL) {
+        s_pKeys->Release();
+        s_pKeys = NULL;
+    }
     if (s_pClient != NULL) {
         s_pClient->Release();
         s_pClient = NULL;
@@ -778,6 +799,7 @@ static BOOL Connect(void)
     LogHr("EnableCredSspSupport", pNs->put_EnableCredSspSupport(VARIANT_FALSE));
     LogHr("PromptForCredentials", pNs->put_PromptForCredentials(VARIANT_FALSE));
     LogHr("WarnAboutSendingCredentials", pNs->put_WarnAboutSendingCredentials(VARIANT_FALSE));
+    LogHr("IMsRdpClientNonScriptable", s_pControl->QueryInterface(__uuidof(IMsRdpClientNonScriptable), (void **)&s_pKeys));
     b = SysAllocString(s_password);
     hr = (b != NULL) ? pNs->put_ClearTextPassword(b) : E_OUTOFMEMORY;
     if (b != NULL) memset(b, 0, SysStringByteLen(b));
@@ -815,7 +837,95 @@ static void LogSummary(void)
     for (it = s_splash.MessageCounts().begin(); it != s_splash.MessageCounts().end(); ++it)
         Log("  %6lu x %s %ld", it->second, it->first.first.c_str(), it->first.second);
     LogFrames("in total", s_total);
+    Log("sounds: %lu played, %ld failed (last error %u), opening the device took up to %lu ms", s_sounds.Played(),
+        s_soundOut.Failed(), (unsigned)s_soundOut.LastError(), s_soundOut.SlowestOpenMs());
     Log("M4 user interface drawn: %s", s_total.frames != 0 ? "YES" : "NO");
+}
+
+//------------------------------------------------------------------------------
+// Remote
+
+// Presses the button's keys together through the control. CE's SendKeys takes
+// plain scan codes, + 0x100 for extended keys; its documentation says the lParam
+// of WM_KEYDOWN, but with that the PC gets the repeat count as the scan code.
+static HRESULT PressButton(const RemoteButton *button)
+{
+    VARIANT_BOOL up[REMOTE_MAX_KEYS * 2];
+    LONG codes[REMOTE_MAX_KEYS * 2];
+    int count = 0, i;
+    HRESULT hr = E_NOINTERFACE;
+
+    while (count < REMOTE_MAX_KEYS && button->codes[count] != 0) count++;
+    for (i = 0; i < count * 2; i++) {
+        codes[i] = button->codes[i < count ? i : count * 2 - 1 - i];
+        up[i] = i < count ? VARIANT_FALSE : VARIANT_TRUE;
+    }
+    if (s_pKeys != NULL) hr = s_pKeys->SendKeys(count * 2, up, codes);
+    return hr;
+}
+
+typedef struct {
+    const RemoteButton *button;
+    DWORD tick;
+    int tries;
+} PRESS;
+
+static std::vector<PRESS> s_presses;        // in this order
+
+// SendKeys fails now and then with E_FAIL, before it has sent anything: the
+// control still has input of its own to send. Then it is tried again.
+static void SendPresses(void)
+{
+    HRESULT hr;
+    DWORD waited;
+
+    while (!s_presses.empty()) {
+        PRESS &p = s_presses.front();
+        p.tries++;
+        hr = s_connectedTick != 0 ? PressButton(p.button) : E_ABORT;
+        waited = GetTickCount() - p.tick;
+        if (hr == E_FAIL && waited < PRESS_GIVE_UP_MS) {
+            SetTimer(s_hMain, TIMER_PRESS, PRESS_RETRY_MS, NULL);
+            return;
+        }
+        if (FAILED(hr)) Log("ERROR remote: %s: SendKeys hr=0x%08lX after %d tries", p.button->name, hr, p.tries);
+        else if (p.tries > 1) Log("remote: %s, after %d tries in %lu ms", p.button->name, p.tries, waited);
+        else Log("remote: %s", p.button->name);
+        s_presses.erase(s_presses.begin());
+    }
+    KillTimer(s_hMain, TIMER_PRESS);
+}
+
+static void QueuePress(const RemoteButton *button)
+{
+    PRESS p;
+
+    p.button = button;
+    p.tick = GetTickCount();
+    p.tries = 0;
+    s_presses.push_back(p);
+    if (s_presses.size() == 1) SendPresses();       // otherwise the timer is running
+}
+
+static void RemoteMessage(WPARAM what, LPARAM value)
+{
+    switch (what) {
+    case REMOTE_BUTTON:
+        if (s_connectedTick != 0) QueuePress((const RemoteButton *)value);
+        break;
+    case REMOTE_UNKNOWN:
+        Log("remote: button 0x%02lX is not known", (DWORD)value);
+        break;
+    case REMOTE_NO_HOOK:
+        Log("ERROR remote: no keyboard hook (%lu), CE can take keys", (DWORD)value);
+        break;
+    case REMOTE_NO_RECEIVER:
+        Log("remote: no infrared receiver (%lu)", (DWORD)value);
+        break;
+    case REMOTE_READY:
+        Log("remote: %s ready", value == 0 ? "keyboard hook" : "infrared receiver");
+        break;
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -848,13 +958,23 @@ static const char *Describe(HWND h, char *text)
     return text;
 }
 
-// The keyboard belongs to the RDP control. When this window gets it instead,
-// for example after another one was in front, give it back.
+static HWND s_hControlFocus;        // the control's input window
+
+// Whether keyboard and remote are Media Center's alone: while the user interface
+// is shown. Scroll Lock hides it and gives them back to CE.
+static BOOL Exclusive(void)
+{
+    return s_connectedTick != 0 && s_fDisplay && s_plane.Visible();
+}
+
+// The keyboard belongs to the RDP control. When this or another window gets it
+// instead, give it back.
 static void CheckFocus(void)
 {
-    static HWND s_hControlFocus, s_hLastFocus, s_hLastFront;
+    static HWND s_hLastFocus, s_hLastFront;
     static BOOL s_fKnown;
     HWND focus = GetFocus(), front = GetForegroundWindow();
+    WCHAR name[40];
     char a[80], b[80];
 
     if (!s_fKnown || focus != s_hLastFocus || front != s_hLastFront) {
@@ -863,16 +983,25 @@ static void CheckFocus(void)
         s_hLastFocus = focus;
         s_hLastFront = front;
     }
-    if (focus != NULL && s_hView != NULL && IsChild(s_hView, focus)) s_hControlFocus = focus;
-    else if (front == s_hMain && s_connectedTick != 0 && s_hControlFocus != NULL && IsWindow(s_hControlFocus)) {
-        Log("focus: back to the RDP control");
-        SetFocus(s_hControlFocus);
+    if (focus != NULL && s_hView != NULL && IsChild(s_hView, focus)) {
+        if (focus != s_hControlFocus && GetClassName(focus, name, 40) != 0 && wcscmp(name, L"IHWindowClass") == 0)
+            s_hControlFocus = focus;
+        if (front == s_hMain) return;
     }
+    if (s_connectedTick == 0 || s_hControlFocus == NULL || !IsWindow(s_hControlFocus)) return;
+    if (front != s_hMain) {
+        if (!Exclusive()) return;
+        Log("focus: taking the foreground back");
+        SetForegroundWindow(s_hMain);
+    } else {
+        Log("focus: back to the RDP control");
+    }
+    SetFocus(s_hControlFocus);
 }
 
 static BOOL Pressed(int key)
 {
-    return (GetAsyncKeyState(key) & 0x8000) != 0;
+    return s_remote.Down(key);
 }
 
 // Asks the keyboard itself, so that this works whatever the other threads and
@@ -887,6 +1016,7 @@ static DWORD WINAPI KeysThread(LPVOID)
         fNow = Pressed(VK_SCROLL);
         if (fNow && !fScroll) s_plane.Show(!s_plane.Visible());
         fScroll = fNow;
+        s_remote.Capture(Exclusive() ? s_hControlFocus : NULL);
         fNow = FALSE;
         for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++) if (Pressed(KEYS[i])) fNow = TRUE;
         if (fNow && !fKey && s_keyTick == 0) InterlockedExchange((LONG *)&s_keyTick, (LONG)(GetTickCount() | 1));
@@ -895,6 +1025,7 @@ static DWORD WINAPI KeysThread(LPVOID)
             !PostMessage(s_hMain, WM_APP_PING, 0, (LPARAM)GetTickCount())) InterlockedExchange((LONG *)&s_fPinged, 0);
         if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
     }
+    s_remote.Capture(NULL);
     s_plane.Show(false);
     PostMessage(s_hMain, WM_CLOSE, 0, 0);
     for (i = 0; i < EXIT_MS / KEYS_MS; i++) if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
@@ -1001,6 +1132,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         delete (std::string *)lParam;
         return 0;
 
+    case WM_APP_REMOTE:
+        RemoteMessage(wParam, lParam);
+        return 0;
+
     case WM_HOTKEY:             // the other way for KeysThread to know
         s_fExitKeys = TRUE;
         return 0;
@@ -1018,6 +1153,8 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         if (wParam == TIMER_CLOSE) {
             Log("no OnDisconnected within %d ms, closing anyway", CLOSE_TIMEOUT_MS);
             DestroyWindow(hWnd);
+        } else if (wParam == TIMER_PRESS) {
+            SendPresses();
         } else if (wParam == TIMER_FOCUS) {
             CheckFocus();
         } else if (wParam == TIMER_HELLO) {
@@ -1056,7 +1193,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_CLOSE);
         KillTimer(hWnd, TIMER_HELLO);
         KillTimer(hWnd, TIMER_FOCUS);
+        KillTimer(hWnd, TIMER_PRESS);
+        s_remote.Stop();
         s_plane.Stop();
+        s_soundOut.Stop();
         DestroyControl();
         PostQuitMessage(0);
         return 0;
@@ -1117,6 +1257,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
     if (LogHr("CoInitializeEx", CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
         if (ReadSettings() && CreateControl() && Connect()) SetTimer(s_hMain, TIMER_ALIVE, ALIVE_MS, NULL);
         else Log("not connected; close the window to exit");
+        s_remote.Start(s_hMain, WM_APP_REMOTE);
 
         while (GetMessage(&msg, NULL, 0, 0) > 0) {
             TranslateMessage(&msg);

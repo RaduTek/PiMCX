@@ -242,6 +242,38 @@
 			>
 		</File>
 		<File
+			RelativePath="..\..\..\core\sounds.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\sounds.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\remote.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\remote.h"
+			>
+		</File>
+		<File
+			RelativePath="..\soundout.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\soundout.h"
+			>
+		</File>
+		<File
+			RelativePath="..\remoteinput.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\remoteinput.h"
+			>
+		</File>
+		<File
 			RelativePath="..\filewriter.cpp"
 			>
 		</File>

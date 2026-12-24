@@ -17,6 +17,8 @@ Record=0
 ;Threads=1
 ; 0 = do not show the user interface on the UI plane
 Display=1
+; 0 = no sounds of the user interface
+Sounds=1
 ; Capabilities to answer with "yes"; leave out for the built-in list, which asks
 ; for scene data (RUI). With this one Media Center draws through RDP instead:
 ;Caps=AUD,AUR,EXT,GDI,H10,HTM,MUT,PHO,POP,REM,SDN,VID,VOL,W32,WID

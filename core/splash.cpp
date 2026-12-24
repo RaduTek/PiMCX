@@ -82,8 +82,9 @@ static string Number(long v)
 }
 
 Splash::Splash()
-    : m_host(NULL), m_sink(NULL)
+    : m_host(NULL)
 {
+    m_sinks[0] = m_sinks[1] = NULL;
     Init(NULL, true);
 }
 
@@ -351,14 +352,14 @@ bool Splash::Message(const char *p, size_t size, int depth)
             if (size < 16) { ok = false; break; }
             id = Get(p + 12);
             m_objects.erase(id);
-            if (m_sink != NULL) m_sink->OnDestroy(id);
+            for (i = 0; i < SINKS; i++) if (m_sinks[i] != NULL) m_sinks[i]->OnDestroy(id);
             DropData(id);
             break;
         case 1:     // CreateObject: class, ID, constructor (a message to the new object)
             if (size < 24 || !Blob(p, size, 20, &blob)) { ok = false; break; }
             m_objects[Get(p + 16)] = Get(p + 12);
             found = m_classes.find(Get(p + 12));
-            if (m_sink != NULL && found != m_classes.end()) m_sink->OnCreate(Get(p + 16), found->second);
+            if (found != m_classes.end()) Created(Get(p + 16), found->second);
             if (!blob.empty() && !Message(blob.data(), blob.size(), depth + 1)) return false;
             break;
         case 2:     // CreateClass: name (UTF-16), ID
@@ -385,14 +386,19 @@ bool Splash::Message(const char *p, size_t size, int depth)
         if (size < 20) ok = false;
         else {
             found = m_data.find(Get(p + 16));
-            if (m_sink != NULL && found != m_data.end())
-                m_sink->OnImage(SplashArgs(p, size, m_big), found->second);
+            for (i = 0; i < SINKS && found != m_data.end(); i++)
+                if (m_sinks[i] != NULL) m_sinks[i]->OnImage(SplashArgs(p, size, m_big), found->second);
             Consumed(Get(p + 16));
         }
     } else if (name == CLASS_PREFIX "SoundBuffer" && number == 0) {
-        // LoadSoundData: buffer (M5)
+        // LoadSoundData: buffer
         if (size < 16) ok = false;
-        else Consumed(Get(p + 12));
+        else {
+            found = m_data.find(Get(p + 12));
+            for (i = 0; i < SINKS && found != m_data.end(); i++)
+                if (m_sinks[i] != NULL) m_sinks[i]->OnSoundData(subject, SplashArgs(p, size, m_big), found->second);
+            Consumed(Get(p + 12));
+        }
     } else {
         for (i = 0; i < sizeof(s_factories) / sizeof(s_factories[0]) && ok; i++) {
             if (name != s_factories[i].name || number < s_factories[i].first || number > s_factories[i].last) continue;
@@ -400,10 +406,11 @@ bool Splash::Message(const char *p, size_t size, int depth)
             else {
                 id = Get(p + s_factories[i].position);
                 m_objects[id] = ClassId(s_factories[i].created);
-                if (m_sink != NULL) m_sink->OnCreate(id, s_factories[i].created);
+                Created(id, s_factories[i].created);
             }
         }
-        if (m_sink != NULL && ok) m_sink->OnMessage(name, number, subject, SplashArgs(p, size, m_big));
+        for (i = 0; i < SINKS && ok; i++)
+            if (m_sinks[i] != NULL) m_sinks[i]->OnMessage(name, number, subject, SplashArgs(p, size, m_big));
     }
     if (!ok) Fail("malformed " + name + " " + Number(number));
     return ok;
@@ -416,6 +423,13 @@ unsigned long Splash::ClassId(const char *name) const
 
     for (it = m_classes.begin(); it != m_classes.end(); ++it) if (it->second == name) return it->first;
     return 0;
+}
+
+void Splash::Created(unsigned long id, const string &name)
+{
+    int i;
+
+    for (i = 0; i < SINKS; i++) if (m_sinks[i] != NULL) m_sinks[i]->OnCreate(id, name);
 }
 
 void Splash::DropData(unsigned long buffer)

@@ -30,7 +30,7 @@ static string B32(unsigned long v)
 class Host : public SessionHost, public SplashHost
 {
 public:
-    std::vector<string> sent, splash, errors;
+    std::vector<string> sent, splash, errors, log;
     int active;
     unsigned long reason;
 
@@ -38,7 +38,7 @@ public:
     void SendReply(int, const string &data) { sent.push_back(data); }
     void OnShellActive() { active++; }
     void OnShellDisconnect(unsigned long r) { reason = r; }
-    void OnLog(const string &) {}
+    void OnLog(const string &text) { log.push_back(text); }
     void SendSplash(const string &data) { splash.push_back(data); }
     void OnSplashLog(const string &text) { if (text.compare(0, 5, "ERROR") == 0) errors.push_back(text); }
 };
@@ -86,6 +86,11 @@ static void TestSession()
     CHECK(Call(&s, &h, CHANNEL_SESSION, 0, 0, string(session, 16) + svc + B32(1)) == ok);
     CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 3, "") == ok + B32(0) + B32(2177));
     CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 4, string(1240, '\0')) == ok);
+    CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 4, B32(0x00010001) + B32(2) + B32(3) + B32(7) + B32(2) + B32(9) + B32(1) +
+        B32(0x1D) + B32(0x32) + B32(0x15B)) == ok);
+    CHECK(h.log.back() == "shortcuts: 7 = 1D 32; 9 = 15B");
+    CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 4, B32(1) + B32(0xFFFFFFFF) + B32(0xFFFFFFFF)) == ok);
+    CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 4, "") == ok);
     CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 2, "") == ok && h.active == 1);
     CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 1, B32(0)) == ok && s.Heartbeats() == 1);
     CHECK(Call(&s, &h, CHANNEL_SESSION, 1, 77, "") == unknown);

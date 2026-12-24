@@ -11,12 +11,24 @@ native in the BSP.
 | M1 | RDP: try CE's `mstscax` on host port 3390 | `devcaps` requests arrive, session stays up | Done 2026-12-24 on the Pi 3 with `platform/ce/m1rdp`: UI drawn through RDP (GDI mode), mouse and keyboard work, 202 s until closed by the user |
 | M2 | Pairing: discovery, trust exchange, credentials | The PC finds and pairs the device | Done 2026-12-24 on the Pi 3 with `platform/ce/m2pair`: found, paired, and `m1rdp` held a session with the received credentials until it was closed from Media Center (396 s) |
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
-| M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged on both boards | Runs on the Pi 3 (2026-12-24): start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 13-21 ms per frame in the start menu, 23-39 ms in the libraries with four drawing threads (58-68 ms in the album grid with one). Drawing and file writing have threads of their own, because both held up the session and with it the keyboard. Key times are short on most pages (logged). Open: returning to the music library waits for 11 MB of pictures, 3 s on a cable and 7-8 s with the PC on Wi-Fi, because the PC sends only 8 KB per round trip (`docs/protocol.md`; raising its `OutBufCount` setting from 6 to 24 made it faster by eye, the limit was not captured again); the now playing screen took 230 ms per frame before drawing stopped allocating memory, not measured since. Then the Pi 1 |
-| M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote | |
+| M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged | Done 2026-12-25 on the Pi 3 with `m1rdp`: start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 13-21 ms per frame in the start menu, 23-39 ms in the libraries with four drawing threads. What was left open is listed below |
+| M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote, and its sounds are heard | Passed 2026-12-25 on the Pi 3 with `m1rdp`: 3 minutes driven with the remote (navigation, digits, green button, More info), focus never lost, 63 sounds played, none failed. Two of 101 presses were lost because the control's `SendKeys` failed; it is tried again now, not yet run on the device |
 | M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
 
 Develop on the Pi 3 first; the Pi 1 is the performance target.
+
+## Left open in M4
+- Returning to the music library waits for 11 MB of pictures: 3 s on a cable, 7-8 s with the PC on Wi-Fi, because
+  the PC sends only 8 KB per round trip (`docs/protocol.md`). Raising the PC's `OutBufCount` setting from 6 to 24 made
+  it faster by eye; the limit was not captured again.
+- The now playing screen took 230 ms per frame before drawing stopped allocating memory; not measured since.
+- The Pi 1 is untested and has no SDK yet. Is software composition fast enough there? Fallbacks: fewer animations, or a
+  960x540 UI.
+- The specification only names the animation curves (ease in, S-curve and so on); their shapes in
+  `core/scene` are assumed. Compare the movement with Media Center on the PC.
+- What a gradient's colour mask does to the colours (`core/scene`: 0 = no effect, per channel) is concluded from
+  the data; the specification does not say it.
 
 ## Design
 - **UI:** advertise remote rendering, so the PC sends a scene graph on the `splash` channel
@@ -26,6 +38,12 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   The areas are drawn in bands by one thread per processor, which cannot help the Pi 1. Drawing an area
   allocates no memory, because the heap of CE is slow: the album grid took 160-250 ms
   per frame with one thread and 250-610 ms with four until then.
+- **UI sounds:** each is a waveOut stream of its own; CE mixes them.
+- **Input:** keyboard and remote belong to Media Center alone while its interface is shown
+  (`platform/ce/remoteinput`). A low-level hook takes all keys but shift, control, alt, the lock keys and volume, and
+  posts them to the RDP control's input window. The remote is read from `CIR1:`; its buttons are pressed with the
+  control's `SendKeys`, and the keys that `cir.dll` sends for them are dropped, so its settings do not matter. If
+  another window comes to the front, the foreground is taken back. Volume and mute stay with CE.
 - **RDP:** `mstscax` first. Fallback: a small client of our own in `core/` (standard RDP security,
   static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
   desktop, so M1's result decides how much of the session code is portable.
@@ -41,11 +59,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   not WMV3, so WMV3 would mean no hardware decode. The codec is described in an ASF header that is not
   visible in the M0 UDP capture.
 - Can the capabilities we advertise make Media Center send H.264 directly?
-- The specification only names the animation curves (ease in, S-curve and so on); their shapes in
-  `core/scene` are assumed. Compare the movement with Media Center on the PC.
-- What a gradient's colour mask does to the colours (`core/scene`: 0 = no effect, per channel) is concluded from
-  the data; the specification does not say it.
-- Is software composition fast enough on the Pi 1? Fallbacks: fewer animations, or a 960x540 UI.
+- The commands of the shortcut table for TV, Teletext and the coloured buttons are concluded from their order and letters
+  (`core/remote`). Press them to test.
+- Remotes with one Play/Pause button, and a keyboard's: `core/remote` takes it as Play. Choose by the player's state in M6.
 - Does the PC's original `Mcx2Prov.exe` accept our certificate once our CA and its revocation list are
   installed? SoftSled2's certificates have no revocation list, which is why it needs a patched one.
 
