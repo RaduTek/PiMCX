@@ -183,12 +183,13 @@ struct Server
     int port, loseEvery;
     HANDLE thread;
     volatile bool end;
+    bool slow;                              // takes Speed, but answers 1
     bool breaks, canFaster, refuses;        // names the feature for Speed; does not take it all the same
     std::vector<string> requests;
     std::vector<string> sent[2];            // packets by number, for asking again
     int again;
 
-    Server() : loseEvery(0), end(false), breaks(false), canFaster(false), refuses(false), again(0)
+    Server() : loseEvery(0), end(false), slow(false), breaks(false), canFaster(false), refuses(false), again(0)
     {
         sockaddr_in a = { 0 };
         int size = sizeof(a);
@@ -305,6 +306,7 @@ void Server::Run()
                     next / 25.0, (int)sent[0].size() & 0xFFFF, AUDIO_TIME + next * 40ul, (int)sent[1].size() & 0xFFFF,
                     VIDEO_TIME + next * 40);
                 head += text;
+                if (!m.Header("Speed").empty()) head += slow ? "Speed: 1\r\n" : "Speed: 2\r\n";
             }
             head += "\r\n" + body;
             send(s, head.data(), (int)head.size(), 0);
@@ -436,7 +438,7 @@ static void TestHold()
 }
 
 // Speed is only for a PC that names the feature, and not needed to play
-static void TestFaster(bool can, bool refuses)
+static void TestFaster(bool can, bool refuses, bool slow)
 {
     Server server;
     MediaFeed feed;
@@ -445,9 +447,11 @@ static void TestFaster(bool can, bool refuses)
 
     server.canFaster = can;
     server.refuses = refuses;
+    server.slow = slow;
     CHECK(feed.Open(server.Url(), &host));
     feed.Seek(0);
     CHECK(ReadAll(&feed, 1, 0) && ReadAll(&feed, 0, 0) && !feed.Failed());
+    CHECK(feed.Faster() == (can && !refuses && !slow));
     CHECK(server.Asked("speed=2.0") == (can ? 1 : 0) && server.Asked("PLAY") == (refuses ? 2 : 1));
     feed.Seek(1600);                            // after a refusal it does not ask again
     CHECK(ReadAll(&feed, 1, 40) && server.Asked("speed=2.0") == (!can ? 0 : refuses ? 1 : 2));
@@ -488,9 +492,10 @@ int main()
     TestFeed(0);
     TestFeed(23);
     TestHold();
-    TestFaster(false, false);
-    TestFaster(true, false);
-    TestFaster(true, true);
+    TestFaster(false, false, false);
+    TestFaster(true, false, false);
+    TestFaster(true, false, true);
+    TestFaster(true, true, false);
     TestTrouble();
     WSACleanup();
     printf(s_failed ? "test_feed: %d check(s) FAILED\n" : "test_feed: passed\n", s_failed);

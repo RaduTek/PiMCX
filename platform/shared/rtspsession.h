@@ -60,6 +60,7 @@ public:
     void Poll(DWORD waitMs);
     void Feedback();                        // reports and requests for lost packets, when due
     void KeepAlive();                       // when due
+    bool Faster() const { return m_faster; }    // the PC has agreed to that
     void SetStreaming(bool on) { m_streaming = on; }    // whether the host gets OnRtspData
     bool Gone() const { return m_gone; }    // the PC has closed the connection
 
@@ -88,7 +89,7 @@ private:
     sockaddr_in m_server;
     RtspMessage m_answer;
     bool m_started, m_answered, m_gone, m_streaming, m_serverPlays;
-    bool m_canFaster;                       // the PC takes the Speed header
+    bool m_canFaster, m_faster;             // the PC takes the Speed header; it sends faster
     int m_number, m_waitingFor;
     DWORD m_lastKeepAlive;
 };

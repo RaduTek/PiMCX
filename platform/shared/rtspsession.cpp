@@ -47,7 +47,7 @@ static void CloseSocket(SOCKET *s)
 
 RtspSession::RtspSession()
     : m_host(NULL), m_end(NULL), m_count(0), m_tcp(INVALID_SOCKET), m_started(false), m_answered(false),
-      m_gone(true), m_streaming(false), m_serverPlays(false), m_canFaster(false), m_number(0), m_waitingFor(0), m_lastKeepAlive(0)
+      m_gone(true), m_streaming(false), m_serverPlays(false), m_canFaster(false), m_faster(false), m_number(0), m_waitingFor(0), m_lastKeepAlive(0)
 {
     int i;
 
@@ -450,6 +450,7 @@ bool RtspSession::Play(long ms, unsigned long *startMs, bool faster)
         return false;
     }
     m_serverPlays = true;
+    m_faster = faster && atof(answer.Header("Speed").c_str()) > 1;
     if (faster) Log("PLAY: asked for speed 2, the PC says '%.20s'", answer.Header("Speed").c_str());
     range = answer.Header("Range");
     *startMs = range.compare(0, 4, "npt=") == 0 ? (unsigned long)(atof(range.c_str() + 4) * 1000 + 0.5) : ms < 0 ? 0 : ms;

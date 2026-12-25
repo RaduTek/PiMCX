@@ -22,7 +22,7 @@ using std::string;
 MediaFeed::MediaFeed()
     : m_host(NULL), m_count(0), m_thread(NULL), m_wantPlay(false), m_startKnown(false), m_wantMs(0), m_startMs(0),
       m_readMs(0), m_bytes(0), m_end(false), m_failed(false), m_playing(false), m_holding(false), m_first(true),
-      m_baseMs(0), m_holds(0), m_holdMs(HOLD_MS)
+      m_baseMs(0), m_holds(0), m_holdMs(HOLD_MS), m_faster(false)
 {
     int i;
 
@@ -62,7 +62,7 @@ bool MediaFeed::Open(const string &url, MediaFeedHost *host)
 
     Close();
     m_host = host;
-    m_end = m_failed = m_wantPlay = m_startKnown = m_playing = m_holding = false;
+    m_faster = m_end = m_failed = m_wantPlay = m_startKnown = m_playing = m_holding = false;
     m_first = true;
     m_holds = 0;
     m_bytes = 0;
@@ -298,6 +298,7 @@ void MediaFeed::DoPlay(unsigned long ms, bool goOn)
     }
     m_baseMs = start;
     EnterCriticalSection(&m_lock);
+    m_faster = m_session.Faster();
     if (!goOn && m_wantMs == ms) {
         m_wantPlay = false;
         m_startKnown = true;

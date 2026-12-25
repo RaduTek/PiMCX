@@ -53,6 +53,7 @@ public:
     // Drops everything and asks the PC for this place. Returns at once. No Read before.
     void Seek(unsigned long ms);
     // Where the PC really starts; false: not known yet
+    bool Faster() const { return m_faster; }    // the PC sends faster than it plays; with StartMs
     bool StartMs(unsigned long *ms);
     // Any thread, one for each stream
     Result Read(int stream, FeedFrame *frame, DWORD waitMs);
@@ -103,6 +104,7 @@ private:
     // The thread's own
     bool m_playing, m_holding, m_first;
     unsigned long m_baseMs, m_holds, m_holdMs;
+    volatile bool m_faster;
 };
 
 #endif

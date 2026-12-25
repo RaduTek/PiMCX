@@ -19,6 +19,7 @@ using std::string;
 #define LOG_MS          10000
 #define TITLE           L"PiMCX video"
 #define FILL_MS         2500                // RTSP: collected before it starts
+#define SLOW_FILL_MS    5000                // the same if the PC sends no faster than it plays
 #define MAX_FILL_MS     10000               // twice as much each time it runs out, up to this
 #define LOW_MS          150                 // it has run out
 #define FILL_LIMIT_MS   20000               // then it starts with what there is
@@ -619,6 +620,7 @@ void GraphPlayer::Fill()
     }
     if (!m_feed.StartMs(&start)) return;
     if (m_baseMs != start) m_position = m_baseMs = start;
+    if (m_fillMs < SLOW_FILL_MS && !m_feed.Faster()) m_fillMs = SLOW_FILL_MS;
     buffered = m_feed.BufferedMs(m_position);
     if (!complete && buffered < m_fillMs && (buffered == 0 || GetTickCount() - m_startSince < FILL_LIMIT_MS)) return;
     m_filling = false;
