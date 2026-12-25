@@ -3,19 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
 // mediaplayer.h - plays what Media Center's server offers for an RTSP URL.
-// So far that is 16-bit PCM over RTP; everything else is described in the log and
-// refused. For HTTP URLs see graphplayer.h in platform/ce. A thread of its own; Winsock 2 on Windows CE and the desktop.
+// That is 16-bit PCM over RTP; everything else is described in the log and refused, for
+// graphplayer.h in platform/ce. A thread of its own.
 //
 #ifndef PIMCX_MEDIAPLAYER_H
 #define PIMCX_MEDIAPLAYER_H
 
-#include <winsock2.h>
-#include <windows.h>
-#include <string>
+#include "rtspsession.h"
 #include <vector>
 #include "../../core/audiosink.h"
-#include "../../core/rtp.h"
-#include "../../core/rtsp.h"
 
 enum PlayerEvent { PLAYER_BUFFERED = 1, PLAYER_ENDED = 2, PLAYER_DISCONNECTED = 3 };    // = MediaEventKind
 
@@ -29,7 +25,7 @@ public:
     virtual void OnPlayerEvent(PlayerEvent event) = 0;
 };
 
-class MediaPlayer
+class MediaPlayer : public RtspSessionHost
 {
 public:
     MediaPlayer();
@@ -51,16 +47,18 @@ public:
     void SetVolume(unsigned long volume) { m_volume = volume; }     // 0 to 65535
     unsigned long DurationMs() const { return m_duration; }
     unsigned long PositionMs() const { return m_position; }
+    // Valid once it is opened: refused only because it is not PCM, but the graph may play it
+    bool OtherFormat() const { return m_other; }
+
+    virtual void OnRtspLog(const std::string &text);
+    virtual void OnRtspData();              // from the packets to the sound device
 
 private:
     enum State { STATE_READY, STATE_PLAYING, STATE_SCANNING, STATE_PAUSED, STATE_ENDED, STATE_FAILED };
 
     static DWORD WINAPI ThreadProc(LPVOID param);
     void Run();
-    bool Connect(const std::string &server, int port);
-    bool Describe();
     bool Setup();
-    bool OpenPorts();
     void Play();
     void Command();
     void DoStart(long ms, long rate);
@@ -71,22 +69,15 @@ private:
     void DoPause();
     void Fail(const std::string &why);
 
-    bool Send(const std::string &data);
-    bool Request(const char *method, const std::string &url, const std::string &extra, RtspMessage *answer,
-        DWORD timeout);
-    void Poll(DWORD waitMs);
-    void Incoming(const RtspMessage &m);
-    void Feed();
     void Take(RtpPacket *packet);
-    void Feedback();
     void LogPlaying(const char *what);
-    void LogAnswer(const RtspMessage &m);
     void Log(const char *format, ...);
     void Tell(const std::string &text);
     void Opened(bool ok);
     unsigned long QueuedMs() const;
 
-    std::string m_url, m_base, m_session;
+    std::string m_url;
+    RtspSession m_session;
     AudioSink *m_sink;
     MediaPlayerHost *m_host;
     HANDLE m_thread;
@@ -101,31 +92,20 @@ private:
     // The thread's own
     volatile State m_state;                 // Wind reads it, too
     volatile bool m_winding;                // scanning because of Wind
-    SOCKET m_tcp, m_rtp, m_rtcp;
-    sockaddr_in m_server, m_feedbackTo;
+    volatile bool m_other;
     bool m_opening;
     std::vector<std::string> m_early;       // log lines that wait for the answer to Open
-    std::string m_in;
-    RtspMessage m_answer;
-    bool m_answered, m_gone;
-    int m_number, m_waitingFor;
-    SdpStream m_stream;
-    RtpReceiver m_receiver;
-    unsigned long m_source, m_sender;       // SSRC of the stream and of our reports
-    bool m_serverPlays, m_played, m_streaming, m_filling, m_bufferedSent;
+    bool m_played, m_filling, m_bufferedSent;
     unsigned long m_fillMs;                 // sound to collect before it starts
-    bool m_haveEnd, m_all;                  // the PC has named the last packet; all data is there
-    unsigned short m_endSequence;
-    unsigned long m_firstTime, m_baseMs, m_framesIn, m_framesOut;
-    bool m_timeKnown;
+    bool m_all;                             // all data is there
+    unsigned long m_clock, m_baseMs, m_framesIn, m_framesOut;
     std::string m_pcm;                      // not yet written to the sink
     size_t m_frameBytes;
     long m_rate;                            // while scanning
     unsigned long m_scanFrom;
     DWORD m_scanSince;
-    DWORD m_lastPacket, m_lastReport, m_lastKeepAlive, m_lastLog, m_endSince;
+    DWORD m_lastLog;
     unsigned long m_logBytes, m_interruptions;
-    int m_samplesLogged;
 };
 
 #endif

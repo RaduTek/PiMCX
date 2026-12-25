@@ -272,8 +272,9 @@ static void SendQueued(SENDITEM *p)
 }
 
 static WaveOut s_music;             // belongs to s_player
-static MediaPlayer s_player;        // RTSP: converted by the PC
-static GraphPlayer s_graph;         // HTTP: original files
+static MediaPlayer s_player;        // RTSP: music as PCM
+static GraphPlayer s_graph;         // HTTP: original files; RTSP: Windows Media
+static std::string s_mediaUrl;
 static BOOL s_fGraph;               // which of them has the medium
 static LONG s_mediaNumber;          // changes only while no medium is open
 
@@ -297,6 +298,7 @@ public:
     {
         CloseMedia();
         s_mediaNumber++;
+        s_mediaUrl = url;
         s_fGraph = url.compare(0, 5, "http:") == 0;
         if (!s_fGraph) return s_player.Open(url, &s_music, this);
         return s_fFiles && s_graph.Open(url, this);
@@ -1238,7 +1240,14 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
 
     case WM_APP_OPENED:
-        if (lParam == s_mediaNumber) s_session.OpenMediaDone(wParam != 0);
+        if (lParam != s_mediaNumber) return 0;
+        // Only the description tells which player it is for
+        if (wParam == 0 && !s_fGraph && s_player.OtherFormat()) {
+            s_player.Close();
+            s_fGraph = TRUE;
+            if (s_graph.Open(s_mediaUrl, &s_sessionHost)) return 0;
+        }
+        s_session.OpenMediaDone(wParam != 0);
         return 0;
 
     case WM_APP_MEDIA:

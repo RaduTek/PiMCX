@@ -63,7 +63,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib strmiids.lib"
+				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="2"
@@ -152,7 +152,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib strmiids.lib"
+				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="1"
@@ -292,6 +292,58 @@
 			>
 		</File>
 		<File
+			RelativePath="..\..\shared\rtspsession.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\mediafeed.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\feedsource.cpp"
+			>
+			<FileConfiguration
+				Name="Debug|RaspiCE_Pi2 (ARMv4I)"
+				>
+				<Tool
+					Name="VCCLCompilerTool"
+					TreatWChar_tAsBuiltInType="false"
+				/>
+			</FileConfiguration>
+			<FileConfiguration
+				Name="Release|RaspiCE_Pi2 (ARMv4I)"
+				>
+				<Tool
+					Name="VCCLCompilerTool"
+					TreatWChar_tAsBuiltInType="false"
+				/>
+			</FileConfiguration>
+		</File>
+		<File
+			RelativePath="..\yuvrender.cpp"
+			>
+			<FileConfiguration
+				Name="Debug|RaspiCE_Pi2 (ARMv4I)"
+				>
+				<Tool
+					Name="VCCLCompilerTool"
+					TreatWChar_tAsBuiltInType="false"
+				/>
+			</FileConfiguration>
+			<FileConfiguration
+				Name="Release|RaspiCE_Pi2 (ARMv4I)"
+				>
+				<Tool
+					Name="VCCLCompilerTool"
+					TreatWChar_tAsBuiltInType="false"
+				/>
+			</FileConfiguration>
+		</File>
+		<File
+			RelativePath="..\..\..\core\wmrtp.cpp"
+			>
+		</File>
+		<File
 			RelativePath="..\..\shared\waveout.cpp"
 			>
 		</File>
@@ -325,6 +377,22 @@
 		</File>
 		<File
 			RelativePath="..\..\shared\mediaplayer.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\rtspsession.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\mediafeed.h"
+			>
+		</File>
+		<File
+			RelativePath="..\feedsource.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\wmrtp.h"
 			>
 		</File>
 		<File

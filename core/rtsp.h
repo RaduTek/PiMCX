@@ -54,6 +54,9 @@ struct SdpStream
     double framesPerSecond;                 // 0 = unknown
     unsigned long bitRate;
     std::string codecData;                  // for the decoder
+    std::string formatBlock;                // VIDEOINFOHEADER or, if formatInfo2, VIDEOINFOHEADER2
+    bool formatInfo2;
+    int aspectX, aspectY;                   // of a pixel; 1, 1 if the PC does not say
 };
 
 struct SdpDescription

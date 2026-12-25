@@ -150,7 +150,20 @@ SoftSled2 played the audio but showed no video, although the video RTP arrived.
 From the M0 capture:
 - The first RTP packet can arrive before the reply to PLAY. The capture's receiver report, every 0.5 s, is RR + SDES to the
   second `server_port`, with `rtcp-fb-ssrc` as our SSRC. The PC sent at the speed of the medium, without filling a buffer first.
-- WMA and `x-wmf-pf` payloads start with a header (0xC1, 16 bytes with times). PCM is plain RFC 3551: big-endian samples
+- WMA and `x-wmf-pf` payloads, worked out from all 19,000 packets of the capture (`core/wmrtp`): 0xC1; time of sending in ms (4 bytes), as
+  NTP time (8) and again in ms (4); a byte of flags: 0x40 first and 0x80 last piece of the frame, 0x10 key frame, 0x08 first
+  frame after PLAY, 0x01 more follows. That is a byte with 0x20 = time from the start in ms (8 bytes), 0x01 = extensions,
+  each with a type (0x80 = the last one), a size and data. The only one seen is the frame's duration in ms, 2 bytes,
+  little-endian. Then the data. Every packet carried one piece of one frame. How small frames look that share a packet is not known.
+- The 901 video frames put together this way decode without an error in ffmpeg. WVC1 frames come without start codes,
+  and the sequence headers are only in the description. MPEG-4 (`M4S2`) has start codes, but its headers are only in the
+  description, too. H.264 has start codes, and its parameter sets are in the first frame.
+- The RTP time is the position of the frame. The PC sends at a constant bit rate: in the capture the video was up to
+  5.3 s behind its own time, the sound 0.8 s. It answers PLAY with `Speed: 1`. Its answer to DESCRIBE
+  lists `com.microsoft.wm.fastcache`, which allows a client to ask for more with `Speed` in PLAY (MS-RTSP 2.2.6.10.2).
+  Asked for 2.0, it answered `2` for files of the library and sent that fast, but `1` for two videos of an add-in, which the PC
+  itself gets over HTTP. Their video was up to 2.7 s behind.
+- PCM is plain RFC 3551: big-endian samples
   directly after the RTP header, in packets of about 1370 bytes. It came at 100 % of real time, without losses.
 - The packet number in ANNOUNCE is the one after the last packet.
 
@@ -213,5 +226,7 @@ connection (`01 00 00 01`). The LLTD part, 0.3 s, needs a responder: CE has one 
   not known.
 
 ## References
+- Microsoft's "RTP Payload Format for Windows Media Audio and Video" is **not used**: its licence allows implementations only
+  as object code. The format above comes from our own capture.
 - Local, not in this repository: captures in `C:\Dev\wmc_mcx`, SoftSled2 in `C:\Dev\SoftSled2`.
 - Microsoft open specifications: MS-DTAG, MS-RXAD (pairing), MS-RRSP2 (remote rendering).

@@ -2,16 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// graphplayer.h - plays the original files of Media Center's HTTP server, sound
-// and video, with Windows CE's DirectShow filters
+// graphplayer.h - plays sound and video with Windows CE's DirectShow filters: the
+// original files of Media Center's HTTP server, and what the PC sends as Windows
+// Media over RTSP
 //
 // It is used like MediaPlayer (platform/shared). The graph has a thread of its own,
 // which also owns the window of the video renderer. That window fills the screen
-// below the UI plane; the plane shows the video where it is transparent.
+// below the UI plane; the plane shows the video where it is transparent. Video that is
+// decoded in software goes to our own renderer (yuvrender), which has no window.
 //
 #ifndef PIMCX_GRAPHPLAYER_H
 #define PIMCX_GRAPHPLAYER_H
 
+#include "feedsource.h"
+#include "yuvrender.h"
 #include "../shared/httprelay.h"
 #include "../shared/mediaplayer.h"
 
@@ -32,7 +36,7 @@ public:
     virtual bool PlayerVideoArea(RECT *area, RECT *source) = 0;
 };
 
-class GraphPlayer : public HttpRelayHost
+class GraphPlayer : public HttpRelayHost, public MediaFeedHost
 {
 public:
     GraphPlayer();
@@ -48,6 +52,7 @@ public:
     unsigned long PositionMs() const { return m_position; }
 
     virtual void OnRelayLog(const std::string &text);
+    virtual void OnFeedLog(const std::string &text);
 
 private:
     enum State { STATE_READY, STATE_PLAYING, STATE_SCANNING, STATE_PAUSED, STATE_ENDED, STATE_FAILED };
@@ -55,6 +60,9 @@ private:
     static DWORD WINAPI ThreadProc(LPVOID param);
     void Run();
     bool Build();
+    bool BuildFeed();
+    bool Finish();
+    void Fill();
     void Explain();
     void Release();
     void Play();
@@ -64,8 +72,11 @@ private:
     void DoScan(unsigned long ms, long rate);
     void Scan();
     void Events();
+    void DropEvents();
+    bool HasVideo() const { return m_window != NULL || m_yuv.Active(); }
     void ShowWindow();
     void PlaceVideo();
+    void LogPlace(bool refused);
     void LogGraph();
     void Fail(const char *why, long code);
     bool Seek(unsigned long ms);
@@ -75,7 +86,10 @@ private:
 
     std::string m_url;
     GraphPlayerHost *m_host;
-    HttpRelay m_relay;
+    HttpRelay m_relay;                      // HTTP
+    MediaFeed m_feed;                       // RTSP
+    FeedSource m_feedSource;
+    bool m_rtsp;                            // which of them
     HANDLE m_thread, m_wake;
     CRITICAL_SECTION m_lock;                // for the next seven and m_early
     bool m_wantStart, m_wantPause, m_wantWind;
@@ -92,15 +106,19 @@ private:
     IGraphBuilder *m_graph;
     IMediaControl *m_control;
     IMediaEventEx *m_event;
-    IMediaSeeking *m_seeking;
+    IMediaSeeking *m_seeking;               // not used with RTSP
     IBasicAudio *m_audio;                   // NULL: no sound
     IBasicVideo *m_video;                   // NULL: no video
     IVideoWindow *m_window;
+    YuvRenderer m_yuv;                      // or this one instead of the two
     unsigned long m_volumeSet;
     long m_width, m_height;                 // of the video as it is to be shown
+    long m_codedWidth;                      // as the renderer counts
     RECT m_area, m_source;
     bool m_starting, m_quiet;               // waits until it runs; Media Center has not asked for that
     DWORD m_startSince, m_lastLog;
+    bool m_filling;                         // RTSP: collects before it runs
+    unsigned long m_fillMs, m_baseMs, m_fills;
     long m_rate;                            // while scanning
     unsigned long m_scanFrom;
     DWORD m_scanSince;

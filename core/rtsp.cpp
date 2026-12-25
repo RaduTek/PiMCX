@@ -193,6 +193,8 @@ static void MediaType(const string &config, SdpStream *s)
     else return;
     block = FromHex(parts[5]);
     if (block.size() < header + 40) return;
+    s->formatBlock = block;
+    s->formatInfo2 = header == 72;
     s->bitRate = Little(block, 32);
     frameTime = Little(block, 40) + Little(block, 44) * 4294967296.0;                   // in 100 ns
     if (frameTime > 0) s->framesPerSecond = 1e7 / frameTime;
@@ -213,7 +215,7 @@ bool SdpParse(const string &text, SdpDescription *d)
     SdpStream *s = NULL;
     std::vector<int> wanted;                // payload formats of the stream, in order
     size_t pos, next, i;
-    string line, rest;
+    string line, rest, aspect;
     int payload;
     double from, to;
 
@@ -236,6 +238,8 @@ bool SdpParse(const string &text, SdpDescription *d)
             s->width = s->height = 0;
             s->framesPerSecond = 0;
             s->bitRate = 0;
+            s->formatInfo2 = false;
+            s->aspectX = s->aspectY = 1;
         } else if (s == NULL) {
             if (Starts(line, "a=range:npt=") && sscanf(line.c_str() + 12, "%lf-%lf", &from, &to) == 2 && to > from)
                 d->seconds = to - from;
@@ -274,7 +278,13 @@ bool SdpParse(const string &text, SdpDescription *d)
                 s->height = atol(RtspParameter(s->parameters, "height").c_str());
                 s->bitRate = strtoul(RtspParameter(s->parameters, "bitrate").c_str(), NULL, 10);
                 s->codecData = FromHex(RtspParameter(s->parameters, "config"));
-            }
+                aspect = RtspParameter(s->parameters, "aspect");
+                if (aspect.find(':') != string::npos && atoi(aspect.c_str()) > 0 &&
+                    atoi(aspect.c_str() + aspect.find(':') + 1) > 0) {
+                    s->aspectX = atoi(aspect.c_str());
+                    s->aspectY = atoi(aspect.c_str() + aspect.find(':') + 1);
+                }
+            } else if (Same(s->encoding, "wma")) s->codecData = FromHex(RtspParameter(s->parameters, "config"));
         }
     }
     return true;

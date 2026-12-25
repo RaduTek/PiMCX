@@ -13,7 +13,7 @@ native in the BSP.
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged | Done 2026-12-25 on the Pi 3 with `m1rdp`: start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 13-21 ms per frame in the start menu, 23-39 ms in the libraries with four drawing threads. What was left open is listed below |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote, and its sounds are heard | Passed 2026-12-25 on the Pi 3 with `m1rdp`: 3 minutes driven with the remote (navigation, digits, green button, More info), focus never lost, 63 sounds played, none failed. Two of 101 presses were lost because the control's `SendKeys` failed; it is tried again now, not yet run on the device |
-| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Music as PCM is written (play, pause, seek, end) and tested on the desktop with a simulated server. On the device M4A and MP3 play to the end, with the right time, pause and resume, Skip and the next song of a queue. Fast forward and Rewind are done by the player alone (8, 16, 32 times, without sound; Play goes on from there): runs on the device. The original files over HTTP, sound and video, are written (`httprelay`, `graphplayer`, transparent video area in `core/scene`); on the device M4A and MP3 play this way, with seeking and Skip. H.264 MP4 plays too, full screen and in the corner, with seeking, from the library and from an add-in's own server. 4:3 video and Media Center's zoom modes work too. A black window covers the desktop below the video |
+| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Music as PCM is written (play, pause, seek, end) and tested on the desktop with a simulated server. On the device M4A and MP3 play to the end, with the right time, pause and resume, Skip and the next song of a queue. Fast forward and Rewind are done by the player alone (8, 16, 32 times, without sound; Play goes on from there): runs on the device. The original files over HTTP, sound and video, are written (`httprelay`, `graphplayer`, transparent video area in `core/scene`); on the device M4A and MP3 play this way, with seeking and Skip. H.264 MP4 plays too, full screen and in the corner, with seeking, from the library and from an add-in's own server. 4:3 video and Media Center's zoom modes work too. A black window covers the desktop below the video. Video and WMA over RTSP, as converted by the PC, play on the device (H.264, WVC1, WMV3, WMV2, MPEG-4). The PC sends files of the library at twice the speed; videos of an add-in come at normal speed, and pause once |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
 
 Develop on the Pi 3 first; the Pi 1 is the performance target.
@@ -56,8 +56,15 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   renderer's window fills the screen, stays in front and never gets the focus. The UI plane is transparent where the scene
   has a video surface, and the video is fitted into that area in its own shape. If the graph cannot be built, OpenMedia
   is refused and Media Center offers the converted form.
-- **Media, converted by the PC (RTSP):** PCM is played by `platform/shared/mediaplayer`. Video over RTP is open: into
-  `vcmmal`, shown on the video overlay; audio is the master clock.
+- **Media over RTSP:** PCM is played by `platform/shared/mediaplayer`. Windows Media goes into the same kind of graph as the
+  original files: `platform/shared/mediafeed` receives the streams (`rtspsession`, `core/rtp`), joins packets to frames
+  (`core/wmrtp`) and keeps them, `platform/ce/feedsource` gives them to CE's and the BSP's decoders. The audio renderer is the clock.
+  It starts with 2.5 s in store. When that runs out, the graph pauses and collects twice as much, up to 10 s.
+  With 60 s or 24 MB in store the PC pauses. A seek stops the graph and starts it again.
+- **Video decoded in software** (WMV3, WMV2, also what the PC makes of MPEG-1): CE's `VideoMixingRenderer` tears, wraps the lines of
+  video 720 pixels wide, and stopped
+  with 0x80040211 when a 1280x720 video went into the corner. So `platform/ce/yuvrender` takes its place in the finished graph. It
+  copies each YV12 frame into one of three buffers of the overlay, so that none is written while it may be on the screen.
 
 ## Open questions
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
@@ -65,8 +72,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - Is recorded TV encrypted (`a=key-mgmt:wmdrm`), although the URL says `WMDRMND=0`? Look at the RTP data.
 - Videos of an add-in on a server that needs its host name do not play, because Media Center sends only the address. Playing the
   converted form (video over RTSP) would avoid it, because there the PC fetches the file.
-- MP4 over RTSP: where are the parameter sets of the H.264?
-- WMA audio comes with every video from the library: does CE's WMA decoder (`wmadmod`) take it, and is it in the image?
+- Video over RTSP: are small frames put together in one packet?
+- Videos of an add-in come at normal speed (`docs/protocol.md`), and the stock of 2.5 s runs out once, always at the same place. After that
+  5 s were enough. How much is needed from the start?
 - WVC1 and MPEG-2 need the codecs enabled in the VideoCore's firmware. WMV3 does not decode there: what does Media Center
   offer for WMV3 files, and for DivX and DVD?
 - 1.9 s pass from Skip to the next M4A song, 0.4 s for each of four measurements of the network (`docs/protocol.md`). Playing the

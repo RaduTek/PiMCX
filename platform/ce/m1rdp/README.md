@@ -62,7 +62,15 @@ names and pictures from the library included: keep it private. On the desktop,
 | `splash: told Media Center the size of the video` | Only then it draws the video |
 | `media: video (...) to (...)` | Which part of the video is shown, and where on the screen. First our own guess, then what Media Center wants |
 | `media: running after` | Time from Start until the graph runs |
-| `media: packet of ...` | The first three RTP packets, up to 40 bytes |
+| `media: ... packet of ...` | The first three RTP packets of a stream, up to 60 bytes |
+| `media: ... frame at ...` | The first two frames, put together, before start codes are added |
+| `media: Render 0x...` | The graph for video or WMA over RTSP; 0x0000.... = there are decoders for all of it |
+| `media: shown by our own renderer` | The video is decoded in software. The graph is listed again after it |
+| `media: PLAY: asked for speed 2 ...` | What the PC answers; the numbers for `received up to` show whether it does |
+| `media: event ... of the stop, ignored` | Left over from before a seek |
+| `media: collected ...` | Enough is in store, the graph runs |
+| `media: run out at ...` | The PC sends slower than it plays: a pause until more has come |
+| `media: enough for ...` | More than a minute is in store: the PC pauses |
 | `remote: ..., for the player` | Fast forward, Rewind, or Play after them: Media Center does not get the button |
 | `qos: ...` | Windows wants to measure the network before a medium starts; the first three times. The summary has the number |
 | `media: scanning from ...` | Fast forward or rewind, with its speed |
