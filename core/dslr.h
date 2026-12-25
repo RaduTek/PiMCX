@@ -62,6 +62,12 @@ size_t DslrBuildResult(unsigned long requestHandle, unsigned long result,
 size_t DslrBuildReply(unsigned long requestHandle, unsigned long result,
     const unsigned char *params, size_t paramsSize, unsigned char *out, size_t outSize);
 
+// Writes a call. The dispenser (service 0) of a real Media Center's side takes
+// CreateService as function 0 and DeleteService as 1.
+#define DSLR_REQUEST_SIZE       28
+size_t DslrBuildRequest(unsigned long requestHandle, unsigned long serviceHandle, unsigned long functionHandle,
+    const unsigned char *args, size_t argsSize, unsigned char *out, size_t outSize);
+
 void DslrPut32(unsigned char *p, unsigned long v);
 
 // Reads the property name that starts the arguments of the property bag's

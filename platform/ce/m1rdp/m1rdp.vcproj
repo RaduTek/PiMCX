@@ -63,7 +63,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib"
+				AdditionalDependencies="ws2.lib strmiids.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="2"
@@ -152,7 +152,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib"
+				AdditionalDependencies="ws2.lib strmiids.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/m1rdp.exe"
 				LinkIncremental="1"
@@ -276,6 +276,10 @@
 			>
 		</File>
 		<File
+			RelativePath="..\..\..\core\audiosink.h"
+			>
+		</File>
+		<File
 			RelativePath="..\..\..\core\rtsp.cpp"
 			>
 		</File>
@@ -284,11 +288,51 @@
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediaprobe.cpp"
+			RelativePath="..\..\shared\mediaplayer.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediaprobe.h"
+			RelativePath="..\..\shared\waveout.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\qosport.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\qosport.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\httprelay.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\httprelay.h"
+			>
+		</File>
+		<File
+			RelativePath="..\graphplayer.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\graphplayer.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\rtp.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\mediaplayer.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\shared\waveout.h"
+			>
+		</File>
+		<File
+			RelativePath="..\..\..\core\rtp.h"
 			>
 		</File>
 		<File

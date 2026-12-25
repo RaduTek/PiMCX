@@ -60,7 +60,7 @@ struct SceneGradient : SceneObject
 
 struct SceneSurface : SceneObject
 {
-    SceneSurface(size_t *bytes) : SceneObject(SURFACE), image(NULL), video(false), empty(0xFF000000u), total(bytes) {}
+    SceneSurface(size_t *bytes) : SceneObject(SURFACE), image(NULL), video(false), playback(false), empty(0xFF000000u), total(bytes) {}
     ~SceneSurface() { Set(NULL); }
     void Set(RasterImage *i)
     {
@@ -73,7 +73,8 @@ struct SceneSurface : SceneObject
     }
 
     RasterImage *image;
-    bool video;
+    bool video;                             // of a video pool: the desktop or
+    bool playback;                          // a video
     unsigned long empty;                    // colour while there is no video
     size_t *total;
 };
@@ -243,7 +244,7 @@ static void ReadRotation(const SplashArgs &args, size_t pos, float *rotation)
 
 Scene::Scene()
     : m_splash(NULL), m_host(NULL), m_workers(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
-      m_imageBytes(0)
+      m_videoWidth(0), m_videoHeight(0), m_imageBytes(0)
 {
 }
 
@@ -283,6 +284,7 @@ void Scene::Init(Splash *splash, SplashHost *host)
     m_splash = splash;
     m_host = host;
     m_unknown.clear();
+    m_pools.clear();
     m_cursorVisuals.clear();
     m_cursorShow.clear();
     m_cursorHide.clear();
@@ -338,6 +340,7 @@ void Scene::OnDestroy(unsigned long id)
     std::map<unsigned long, SceneObject *>::iterator it = m_objects.find(id);
     SceneObject *object;
 
+    m_pools.erase(id);
     if (it == m_objects.end()) return;
     object = it->second;
     m_objects.erase(it);
@@ -449,7 +452,20 @@ void Scene::OnMessage(const string &name, long number, unsigned long subject, co
             op.width = args.Float(16);
             op.height = args.Float(20);
             builder->operations.push_back(op);
+        } else if (number == 7) {       // CreateVideoPool: callback, its context, pool
+            ScenePool pool;
+            pool.callback = args.Get(0);
+            pool.context = args.Get(4);
+            pool.video = false;
+            m_pools[args.Get(8)] = pool;
         } else if (number == 2 || number == 3 || number == 13) Unknown(name, number);
+    } else if (name == CLASS_PREFIX "DynamicSurfaceFactory") {
+        if (number != 1) return;        // CreateVideoInstance: number, context, device, surface, pool
+        target = Find(args.Get(12), SURFACE);
+        if (target != NULL) static_cast<SceneSurface *>(target)->playback = true;
+        if (m_pools.find(args.Get(16)) == m_pools.end()) return;
+        m_pools[args.Get(16)].video = true;
+        if (m_videoWidth != 0) TellVideo(args.Get(16));
     } else if (name == CLASS_PREFIX "AnimationManager") {
         if (number < 3 || number > 10) return;
         target = Find(args.Get(0), number < 5 ? GRADIENT : VISUAL);
@@ -1057,7 +1073,22 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
             item.color = Multiply(item.color, op.color);
         } else {
             const SceneSurface *surface = static_cast<const SceneSurface *>(op.object);
-            if (surface->video) item.color = Multiply(item.color, surface->empty);
+            if (surface->video) {
+                item.hole = surface->playback && m_videoWidth != 0;
+                if (item.hole) {
+                    const RasterRect &b = item.bounds;
+                    float sw = op.srcWidth == ALL ? m_videoWidth - op.srcX : op.srcWidth;
+                    float sh = op.srcHeight == ALL ? m_videoHeight - op.srcY : op.srcHeight;
+                    m_videoArea = !matrix.Straight() ? b : RasterRect(
+                        (int)floor(matrix.a * item.x + matrix.e + 0.5f), (int)floor(matrix.d * item.y + matrix.f + 0.5f),
+                        (int)floor(matrix.a * (item.x + item.width) + matrix.e + 0.5f),
+                        (int)floor(matrix.d * (item.y + item.height) + matrix.f + 0.5f));
+                    m_videoSource = RasterRect((int)(op.srcX + 0.5f), (int)(op.srcY + 0.5f),
+                        (int)(op.srcX + sw + 0.5f), (int)(op.srcY + sh + 0.5f));
+                    m_videoSource.Clip(RasterRect(0, 0, m_videoWidth, m_videoHeight));
+                }
+                item.color = Multiply(item.color, surface->empty);
+            }
             else if (surface->image == NULL) {
                 m_items.pop_back();
                 continue;
@@ -1159,6 +1190,36 @@ static void DrawBand(void *context, int part)
     for (i = b.first; i < b.items->size(); i++) RasterDraw(b.frame, r, (*b.items)[i], &b.scratch[part]);
 }
 
+// LocalVideoPoolCallback_OnInputChanged, which the specification does not have
+// (docs/protocol.md): pool, size, shape, frames per second as a fraction, format
+void Scene::TellVideo(unsigned long id)
+{
+    const ScenePool &pool = m_pools[id];
+    unsigned long args[8] = { 0 };
+    bool playing = m_videoWidth != 0;
+
+    if (pool.callback == 0) return;
+    args[0] = id;
+    args[1] = m_videoWidth;
+    args[2] = m_videoHeight;
+    args[3] = playing ? m_videoWidth : 1;
+    args[4] = playing ? m_videoHeight : 1;
+    args[6] = 1;                            // Media Center does not use these three
+    m_splash->Reply(pool.context, pool.callback, 1, args, 8);
+    m_host->OnSplashLog(playing ? "told Media Center the size of the video" : "told Media Center that the video is gone");
+}
+
+void Scene::SetVideo(int width, int height)
+{
+    std::map<unsigned long, ScenePool>::iterator it;
+
+    if (width <= 0 || height <= 0) width = height = 0;
+    if (width == m_videoWidth && height == m_videoHeight) return;
+    m_videoWidth = width;
+    m_videoHeight = height;
+    for (it = m_pools.begin(); it != m_pools.end(); ++it) if (it->second.video) TellVideo(it->first);
+}
+
 RasterRect Scene::Draw(RasterFrame *frame, bool all)
 {
     RasterRect screen(0, 0, frame->width, frame->height), changed;
@@ -1172,6 +1233,7 @@ RasterRect Scene::Draw(RasterFrame *frame, bool all)
     m_items.clear();
     m_screen = screen;
     m_pushed.clear();
+    m_videoArea = m_videoSource = RasterRect();
     if (m_root != NULL) Collect(m_root, SceneMatrix(), 1, &gradients, 0);
     n = 0;
     for (i = 0; i < m_items.size(); i++) {

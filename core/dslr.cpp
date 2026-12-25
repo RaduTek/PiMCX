@@ -117,6 +117,24 @@ size_t DslrBuildReply(unsigned long requestHandle, unsigned long result,
     return DSLR_RESULT_SIZE + paramsSize;
 }
 
+size_t DslrBuildRequest(unsigned long requestHandle, unsigned long serviceHandle, unsigned long functionHandle,
+    const unsigned char *args, size_t argsSize, unsigned char *out, size_t outSize)
+{
+    unsigned char *p = out;
+
+    if (outSize < DSLR_REQUEST_SIZE || argsSize > outSize - DSLR_REQUEST_SIZE) return 0;
+    p = Put32(p, REQUEST_PAYLOAD);
+    p = Put16(p, 1);
+    p = Put32(p, DSLR_REQUEST);
+    p = Put32(p, requestHandle);
+    p = Put32(p, serviceHandle);
+    p = Put32(p, functionHandle);
+    p = Put32(p, (unsigned long)argsSize);
+    p = Put16(p, 0);
+    if (argsSize != 0) memcpy(p, args, argsSize);
+    return DSLR_REQUEST_SIZE + argsSize;
+}
+
 size_t DslrBuildResult(unsigned long requestHandle, unsigned long result,
     unsigned char *out, size_t outSize)
 {

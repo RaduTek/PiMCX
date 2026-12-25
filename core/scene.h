@@ -25,6 +25,12 @@ struct SceneMatrix;
 struct SceneAnimation;
 struct SceneGradient;
 
+struct ScenePool
+{
+    unsigned long callback, context;        // who wants to know the video's size
+    bool video;                             // not for the RDP desktop
+};
+
 // Runs work(context, 0 .. parts - 1) in any order, on several processors if
 // there are any, and returns when all of it is done
 class SceneWorkers
@@ -58,6 +64,14 @@ public:
     // all: draws everything, for a new frame buffer.
     RasterRect Draw(RasterFrame *frame, bool all);
 
+    // A video of this size plays below the frame, and its surface is transparent; 0, 0: none
+    // any more. Media Center draws nothing for a video before it knows the size.
+    void SetVideo(int width, int height);
+    // Where the last frame shows it, which can be partly outside of the frame, and
+    // which part of the video belongs there. False: nowhere.
+    bool VideoArea(RasterRect *area, RasterRect *source) const
+        { *area = m_videoArea; *source = m_videoSource; return !m_videoArea.Empty(); }
+
     // The tree as text, for diagnosis: what is drawn, where, and what hides it
     std::string Describe() const;
 
@@ -77,6 +91,7 @@ private:
     void AnimationMessage(SceneAnimation *a, long number, const SplashArgs &args);
     void GradientMessage(SceneGradient *g, long number, const SplashArgs &args);
     void CursorMessage(long number, const SplashArgs &args);
+    void TellVideo(unsigned long id);
     void Play(SceneAnimation *a);
     void Stop(SceneAnimation *a, long command, float progress);
     void Apply(SceneAnimation *a, float seconds);
@@ -95,7 +110,9 @@ private:
     std::set<std::pair<std::string, long> > m_unknown;
     std::vector<unsigned long> m_cursorVisuals, m_cursorShow, m_cursorHide;
     SceneVisual *m_root;
-    RasterRect m_screen;
+    RasterRect m_screen, m_videoArea, m_videoSource;
+    int m_videoWidth, m_videoHeight;        // 0: no video
+    std::map<unsigned long, ScenePool> m_pools;     // for videos, by ID
     float m_eye;                            // distance of the viewer, 1 = half the height of the screen
     unsigned long m_background, m_drawnBackground, m_now;
     size_t m_imageBytes;

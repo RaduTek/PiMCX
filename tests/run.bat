@@ -17,6 +17,9 @@ call :session || exit /b 1
 call :scene || exit /b 1
 call :sounds || exit /b 1
 call :rtsp || exit /b 1
+call :player || exit /b 1
+call :qosport || exit /b 1
+call :httprelay || exit /b 1
 exit /b 0
 
 :dslr
@@ -40,7 +43,19 @@ call :test sounds "%CORE%\sounds.cpp" "%CORE%\remote.cpp" "%CORE%\splash.cpp"
 exit /b %ERRORLEVEL%
 
 :rtsp
-call :test rtsp "%CORE%\rtsp.cpp" "%CORE%\..\platform\shared\mediaprobe.cpp" ws2_32.lib
+call :test rtsp "%CORE%\rtsp.cpp"
+exit /b %ERRORLEVEL%
+
+:player
+call :test player "%CORE%\rtsp.cpp" "%CORE%\rtp.cpp" "%CORE%\..\platform\shared\mediaplayer.cpp" ws2_32.lib
+exit /b %ERRORLEVEL%
+
+:qosport
+call :test qosport "%CORE%\..\platform\shared\qosport.cpp" ws2_32.lib
+exit /b %ERRORLEVEL%
+
+:httprelay
+call :test httprelay "%CORE%\..\platform\shared\httprelay.cpp" ws2_32.lib
 exit /b %ERRORLEVEL%
 
 :test

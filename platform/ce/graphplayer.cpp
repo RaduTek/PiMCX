@@ -1,0 +1,643 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// graphplayer.cpp - see graphplayer.h
+//
+#define _CRT_SECURE_NO_DEPRECATE
+#include "graphplayer.h"
+#include <dshow.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+
+using std::string;
+
+#define SLICE_MS        20
+#define RUN_MS          10000               // until the graph has to run
+#define SAME_PLACE_MS   1500                // Start with the current time is not a seek
+#define LOG_MS          10000
+#define TITLE           L"PiMCX video"
+#define UNITS           10000               // per ms in DirectShow's times
+
+template <class T> static void Drop(T **p)
+{
+    if (*p != NULL) (*p)->Release();
+    *p = NULL;
+}
+
+GraphPlayer::GraphPlayer()
+    : m_host(NULL), m_thread(NULL), m_wantStart(false), m_wantPause(false), m_wantWind(false), m_windDirection(0),
+      m_startMs(-1), m_startRate(1000), m_opening(false), m_end(false), m_volume(65535), m_duration(0), m_position(0),
+      m_state(STATE_FAILED), m_winding(false), m_graph(NULL), m_control(NULL), m_event(NULL), m_seeking(NULL),
+      m_audio(NULL), m_video(NULL), m_window(NULL), m_width(0), m_height(0), m_starting(false),
+      m_quiet(false)
+{
+    InitializeCriticalSection(&m_lock);
+    m_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+}
+
+GraphPlayer::~GraphPlayer()
+{
+    Close();
+    CloseHandle(m_wake);
+    DeleteCriticalSection(&m_lock);
+}
+
+bool GraphPlayer::Open(const string &url, GraphPlayerHost *host)
+{
+    Close();
+    m_url.assign(url.data(), url.size());
+    m_host = host;
+    m_end = m_wantStart = m_wantPause = m_wantWind = m_winding = false;
+    m_opening = true;
+    m_early.clear();
+    m_state = STATE_READY;
+    m_duration = m_position = 0;
+    m_thread = CreateThread(NULL, 0, ThreadProc, this, 0, NULL);
+    return m_thread != NULL;
+}
+
+void GraphPlayer::Close()
+{
+    MSG msg;
+
+    if (m_thread == NULL) return;
+    m_end = true;
+    m_relay.Cancel();                       // a filter may be waiting for data
+    SetEvent(m_wake);
+    // Its windows can send messages to ours, so answer them while waiting
+    while (MsgWaitForMultipleObjects(1, &m_thread, FALSE, SLICE_MS, QS_SENDMESSAGE) != WAIT_OBJECT_0)
+        PeekMessage(&msg, NULL, 0, 0, PM_NOREMOVE);
+    CloseHandle(m_thread);
+    m_thread = NULL;
+    m_relay.Close();
+    m_state = STATE_FAILED;
+    m_winding = false;
+}
+
+void GraphPlayer::Start(long ms, long rate)
+{
+    EnterCriticalSection(&m_lock);
+    m_wantStart = true;
+    m_wantPause = m_wantWind = false;
+    m_startMs = ms;
+    m_startRate = MediaPlayer::MediaRate(rate);
+    LeaveCriticalSection(&m_lock);
+    SetEvent(m_wake);
+}
+
+void GraphPlayer::Pause()
+{
+    EnterCriticalSection(&m_lock);
+    m_wantPause = true;
+    m_wantStart = m_wantWind = false;
+    LeaveCriticalSection(&m_lock);
+    SetEvent(m_wake);
+}
+
+bool GraphPlayer::Wind(int direction)
+{
+    State state = m_state;
+    bool ok;
+
+    EnterCriticalSection(&m_lock);
+    if (m_wantPause) ok = false;
+    else if (direction == 0) ok = m_winding || m_wantWind;
+    else ok = state == STATE_PLAYING || state == STATE_SCANNING;
+    if (ok) {
+        m_wantWind = true;
+        m_windDirection = direction;
+    }
+    LeaveCriticalSection(&m_lock);
+    if (ok) SetEvent(m_wake);
+    return ok;
+}
+
+//------------------------------------------------------------------------------
+// Log: until OpenMedia is answered the lines wait, as in MediaPlayer. The relay's
+// threads write, too.
+
+void GraphPlayer::Log(const char *format, ...)
+{
+    char text[400];
+    va_list args;
+
+    va_start(args, format);
+    _vsnprintf(text, sizeof(text) - 1, format, args);
+    va_end(args);
+    text[sizeof(text) - 1] = 0;
+    Tell(text);
+}
+
+void GraphPlayer::Tell(const string &text)
+{
+    bool wait;
+
+    EnterCriticalSection(&m_lock);
+    wait = m_opening;
+    if (wait) m_early.push_back(string(text.data(), text.size()));
+    LeaveCriticalSection(&m_lock);
+    if (!wait) m_host->OnPlayerLog(text);
+}
+
+void GraphPlayer::OnRelayLog(const string &text)
+{
+    Tell("http: " + text);
+}
+
+void GraphPlayer::Opened(bool ok)
+{
+    std::vector<string> lines;
+    bool first;
+    size_t i;
+
+    EnterCriticalSection(&m_lock);
+    first = m_opening;
+    m_opening = false;
+    lines.swap(m_early);
+    LeaveCriticalSection(&m_lock);
+    if (first && !m_end) m_host->OnPlayerOpened(ok);
+    for (i = 0; i < lines.size(); i++) m_host->OnPlayerLog(lines[i]);
+}
+
+//------------------------------------------------------------------------------
+// The graph
+
+DWORD WINAPI GraphPlayer::ThreadProc(LPVOID param)
+{
+    ((GraphPlayer *)param)->Run();
+    return 0;
+}
+
+void GraphPlayer::Run()
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    MSG msg;
+    bool ok = false;
+
+    if (FAILED(hr)) Log("ERROR no COM (0x%08lX)", hr);
+    else ok = m_relay.Open(m_url, this) && Build();
+    Opened(ok);
+    if (ok) {
+        Play();
+        Log("closing at %lu ms, %lu requests", (unsigned long)m_position, m_relay.Requests());
+    }
+    if (!ok && !m_end && m_relay.Kind() != NULL && !m_relay.Url().empty()) Explain();
+    // Filters must not wait for data any more when they stop
+    m_relay.Cancel();
+    Release();
+    // The window of a video renderer can leave WM_QUIT behind
+    while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) if (msg.message != WM_QUIT) DispatchMessage(&msg);
+    if (SUCCEEDED(hr)) CoUninitialize();
+}
+
+bool GraphPlayer::Build()
+{
+    WCHAR url[100];
+    DWORD start = GetTickCount(), took;
+    HRESULT hr;
+    long visible;
+    LONGLONG length = 0;
+
+    m_volumeSet = 0xFFFFFFFF;
+    m_starting = m_quiet = false;
+    m_width = m_height = 0;
+    SetRectEmpty(&m_area);
+    SetRectEmpty(&m_source);
+    _snwprintf(url, 99, L"%hs", m_relay.Url().c_str());
+    url[99] = 0;
+    hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&m_graph);
+    if (FAILED(hr)) {
+        Log("ERROR no filter graph (0x%08lX)", hr);
+        return false;
+    }
+    hr = m_graph->RenderFile(url, NULL);
+    took = GetTickCount() - start;
+    if (m_end) return false;
+    Log("%sRenderFile 0x%08lX in %lu ms, %lu requests", FAILED(hr) ? "ERROR " : "", hr, took, m_relay.Requests());
+    if (FAILED(hr)) return false;
+    LogGraph();
+    // Partly rendered: without its picture a video is of no use
+    if (hr == VFW_S_VIDEO_NOT_RENDERED || hr == VFW_S_PARTIAL_RENDER) {
+        Log("*** not everything can be played");
+        if (strncmp(m_relay.Kind()->type, "video/", 6) == 0) return false;
+    }
+    if (hr == VFW_S_AUDIO_NOT_RENDERED) Log("*** the sound cannot be played");
+    if (FAILED(m_graph->QueryInterface(IID_IMediaControl, (void **)&m_control)) ||
+        FAILED(m_graph->QueryInterface(IID_IMediaEventEx, (void **)&m_event)) ||
+        FAILED(m_graph->QueryInterface(IID_IMediaSeeking, (void **)&m_seeking))) {
+        Log("ERROR the graph cannot be controlled");
+        return false;
+    }
+    m_graph->QueryInterface(IID_IBasicAudio, (void **)&m_audio);
+    m_graph->QueryInterface(IID_IBasicVideo, (void **)&m_video);
+    m_graph->QueryInterface(IID_IVideoWindow, (void **)&m_window);
+    // The graph itself has these interfaces always, but they only work with a renderer
+    if (m_window == NULL || m_video == NULL || FAILED(m_window->get_Visible(&visible)) ||
+        FAILED(m_video->GetVideoSize(&m_width, &m_height)) || m_width <= 0 || m_height <= 0) {
+        Drop(&m_window);
+        Drop(&m_video);
+    }
+    hr = m_seeking->GetDuration(&length);
+    if (SUCCEEDED(hr)) m_duration = (unsigned long)(length / UNITS);
+    Log("*** %lu ms (0x%08lX), %s %ldx%ld", (unsigned long)m_duration, hr, m_video != NULL ? "video" : "no video",
+        m_width, m_height);
+    if (m_window != NULL) ShowWindow();
+    // Let it fill its buffers while Media Center prepares Start
+    hr = m_control->Pause();
+    if (FAILED(hr)) Log("ERROR Pause 0x%08lX", hr);
+    return SUCCEEDED(hr);
+}
+
+static void GuidText(const GUID &g, char *text)
+{
+    static const BYTE TAIL[8] = { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 };
+    char c[4];
+    int i;
+
+    if (g.Data2 == 0 && g.Data3 == 0x10 && memcmp(g.Data4, TAIL, 8) == 0) {     // FOURCC or format tag
+        for (i = 0; i < 4; i++) {
+            c[i] = (char)(g.Data1 >> (i * 8));
+            if (c[i] < 32 || c[i] > 126) c[i] = '.';
+        }
+        sprintf(text, "%04lX '%.4s'", g.Data1, c);
+    } else sprintf(text, "%08lX-%04X-%04X", g.Data1, g.Data2, g.Data3);
+}
+
+void GraphPlayer::LogGraph()
+{
+    IEnumFilters *filters = NULL;
+    IBaseFilter *filter;
+    IEnumPins *pins;
+    IEnumMediaTypes *types;
+    IPin *pin, *other;
+    PIN_INFO info;
+    FILTER_INFO name;
+    AM_MEDIA_TYPE type, *offered;
+    char major[40], sub[40];
+    HRESULT hr;
+
+    if (m_graph == NULL || FAILED(m_graph->EnumFilters(&filters))) return;
+    while (filters->Next(1, &filter, NULL) == S_OK) {
+        if (SUCCEEDED(filter->QueryFilterInfo(&name))) {
+            Log("*** filter: %.80ls", name.achName);
+            if (name.pGraph != NULL) name.pGraph->Release();
+        }
+        if (SUCCEEDED(filter->EnumPins(&pins))) {
+            while (pins->Next(1, &pin, NULL) == S_OK) {
+                if (SUCCEEDED(pin->QueryPinInfo(&info))) {
+                    if (info.pFilter != NULL) info.pFilter->Release();
+                    other = NULL;
+                    memset(&type, 0, sizeof(type));
+                    hr = pin->ConnectedTo(&other);
+                    if (other != NULL) {
+                        other->Release();
+                        if (info.dir == PINDIR_OUTPUT && SUCCEEDED(pin->ConnectionMediaType(&type))) {
+                            GuidText(type.majortype, major);
+                            GuidText(type.subtype, sub);
+                            Log("  out %.40ls: %s, %s", info.achName, major, sub);
+                            if (type.pbFormat != NULL) CoTaskMemFree(type.pbFormat);
+                            if (type.pUnk != NULL) type.pUnk->Release();
+                        }
+                    } else {
+                        Log("  %s %.40ls: not connected", info.dir == PINDIR_OUTPUT ? "out" : "in", info.achName);
+                        if (info.dir == PINDIR_OUTPUT && SUCCEEDED(pin->EnumMediaTypes(&types)) && types != NULL) {
+                            if (types->Next(1, &offered, NULL) == S_OK) {
+                                GuidText(offered->majortype, major);
+                                GuidText(offered->subtype, sub);
+                                Log("    offers %s, %s", major, sub);
+                                if (offered->pbFormat != NULL) CoTaskMemFree(offered->pbFormat);
+                                if (offered->pUnk != NULL) offered->pUnk->Release();
+                                CoTaskMemFree(offered);
+                            }
+                            types->Release();
+                        }
+                    }
+                }
+                pin->Release();
+            }
+            pins->Release();
+        }
+        filter->Release();
+    }
+    filters->Release();
+}
+
+// A failed RenderFile leaves nothing behind: show how far it gets step by step
+void GraphPlayer::Explain()
+{
+    IBaseFilter *source = NULL;
+    IEnumPins *pins = NULL;
+    IPin *pin;
+    WCHAR url[100];
+    PIN_INFO info;
+    HRESULT hr;
+
+    Release();
+    hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&m_graph);
+    if (FAILED(hr)) return;
+    _snwprintf(url, 99, L"%hs", m_relay.Url().c_str());
+    url[99] = 0;
+    hr = m_graph->AddSourceFilter(url, L"source", &source);
+    Log("diagnosis: AddSourceFilter 0x%08lX", hr);
+    if (FAILED(hr) || source == NULL) return;
+    if (SUCCEEDED(source->EnumPins(&pins))) {
+        while (!m_end && pins->Next(1, &pin, NULL) == S_OK) {
+            if (SUCCEEDED(pin->QueryPinInfo(&info))) {
+                if (info.pFilter != NULL) info.pFilter->Release();
+                if (info.dir == PINDIR_OUTPUT) Log("diagnosis: Render 0x%08lX", m_graph->Render(pin));
+            }
+            pin->Release();
+        }
+        pins->Release();
+    }
+    source->Release();
+    if (!m_end) LogGraph();
+}
+
+void GraphPlayer::Release()
+{
+    if (m_window != NULL) m_host->OnPlayerVideo(0, 0);
+    if (m_control != NULL) m_control->Stop();
+    if (m_window != NULL) m_window->put_Visible(OAFALSE);
+    Drop(&m_window);
+    Drop(&m_video);
+    Drop(&m_audio);
+    Drop(&m_seeking);
+    Drop(&m_event);
+    Drop(&m_control);
+    Drop(&m_graph);
+}
+
+//------------------------------------------------------------------------------
+// Video
+
+// The renderer's window fills the screen without an owner: then the renderer needs
+// no colour key, and what the video leaves free is black. It has to be in front,
+// because the renderer hides the video when its window is covered, but must never
+// get the focus, which belongs to the RDP control.
+void GraphPlayer::ShowWindow()
+{
+    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    HRESULT style, position;
+    HWND h;
+
+    m_window->put_AutoShow(OAFALSE);
+    style = m_window->put_WindowStyle((long)WS_POPUP);
+    m_window->put_WindowStyleEx(WS_EX_TOPMOST | WS_EX_NOACTIVATE);
+    m_window->put_Caption(TITLE);
+    m_window->put_BorderColor(0);
+    position = m_window->SetWindowPosition(0, 0, width, height);
+    h = FindWindow(NULL, TITLE);
+    if (h == NULL || FAILED(style) || FAILED(position))
+        Log("ERROR video window %p: style 0x%08lX, position 0x%08lX", h, style, position);
+    if (h != NULL) SetWindowPos(h, HWND_TOPMOST, 0, 0, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else m_window->put_Visible(OATRUE);
+    PlaceVideo();
+    m_host->OnPlayerVideo(m_width, m_height);
+}
+
+// Media Center has already given the area the right shape. Until it says where, the
+// video fills the screen as far as its shape allows.
+void GraphPlayer::PlaceVideo()
+{
+    RECT area, source;
+    long width, height, w, h;
+    HRESULT hr, part;
+
+    if (m_video == NULL) return;
+    if (!m_host->PlayerVideoArea(&area, &source)) {
+        if (!IsRectEmpty(&m_area)) return;          // stays where it was
+        width = GetSystemMetrics(SM_CXSCREEN);
+        height = GetSystemMetrics(SM_CYSCREEN);
+        w = width;
+        h = MulDiv(width, m_height, m_width);
+        if (h > height) {
+            h = height;
+            w = MulDiv(height, m_width, m_height);
+        }
+        SetRect(&area, (width - w) / 2, (height - h) / 2, (width - w) / 2 + w, (height - h) / 2 + h);
+        SetRect(&source, 0, 0, m_width, m_height);
+    }
+    if ((EqualRect(&area, &m_area) && EqualRect(&source, &m_source)) || IsRectEmpty(&area) || IsRectEmpty(&source)) return;
+    part = S_OK;
+    if (source.left <= 1 && source.top <= 1 && source.right >= m_width - 1 && source.bottom >= m_height - 1) {
+        if (!IsRectEmpty(&m_source)) part = m_video->SetDefaultSourcePosition();
+    } else part = m_video->SetSourcePosition(source.left, source.top, source.right - source.left, source.bottom - source.top);
+    m_area = area;
+    m_source = source;
+    hr = m_video->SetDestinationPosition(area.left, area.top, area.right - area.left, area.bottom - area.top);
+    Log("video (%ld,%ld)-(%ld,%ld) to (%ld,%ld)-(%ld,%ld)%s", source.left, source.top, source.right, source.bottom,
+        area.left, area.top, area.right, area.bottom, FAILED(hr) || FAILED(part) ? ", ERROR refused" : "");
+}
+
+//------------------------------------------------------------------------------
+// Playing
+
+void GraphPlayer::Play()
+{
+    MSG msg;
+    LONGLONG at;
+    OAFilterState state;
+    HRESULT hr;
+
+    m_lastLog = GetTickCount();
+    while (!m_end) {
+        MsgWaitForMultipleObjects(1, &m_wake, FALSE, SLICE_MS, QS_ALLINPUT);
+        while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) continue;
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        if (m_end) break;
+        Command();
+        if (m_state == STATE_FAILED) continue;
+        if (m_volume != m_volumeSet) {
+            m_volumeSet = m_volume;
+            // DirectShow wants hundredths of a decibel
+            long level = m_volumeSet == 0 ? -10000 : (long)(2000 * log10((double)m_volumeSet / 65535));
+            if (m_audio != NULL && FAILED(hr = m_audio->put_Volume(level))) Log("ERROR put_Volume(%ld) 0x%08lX", level, hr);
+        }
+        Events();
+        if (m_starting && m_state == STATE_PLAYING) {
+            hr = m_control->GetState(0, &state);
+            if (hr == S_OK && state == State_Running) {
+                m_starting = false;
+                Log("running after %lu ms", GetTickCount() - m_startSince);
+                if (!m_quiet) m_host->OnPlayerEvent(PLAYER_BUFFERED);
+            } else if (GetTickCount() - m_startSince > RUN_MS) {
+                Fail("the graph does not run", hr);
+                continue;
+            }
+        }
+        if (m_state == STATE_SCANNING) Scan();
+        else if (m_state == STATE_PLAYING && !m_starting && SUCCEEDED(m_seeking->GetCurrentPosition(&at)))
+            m_position = (unsigned long)(at / UNITS);
+        if (m_duration == 0 && SUCCEEDED(m_seeking->GetDuration(&at))) m_duration = (unsigned long)(at / UNITS);
+        PlaceVideo();
+        if (GetTickCount() - m_lastLog > LOG_MS) {
+            m_lastLog = GetTickCount();
+            if (m_state == STATE_PLAYING) Log("at %lu of %lu ms", (unsigned long)m_position, (unsigned long)m_duration);
+        }
+    }
+}
+
+void GraphPlayer::Events()
+{
+    long code, p1, p2;
+
+    while (!m_end && m_event->GetEvent(&code, &p1, &p2, 0) == S_OK) {
+        m_event->FreeEventParams(code, p1, p2);
+        switch (code) {
+        case EC_COMPLETE:
+            Log("the end, at %lu of %lu ms", (unsigned long)m_position, (unsigned long)m_duration);
+            if (m_state != STATE_PLAYING) break;
+            m_state = STATE_ENDED;
+            m_starting = false;
+            m_position = m_duration;
+            m_host->OnPlayerEvent(PLAYER_ENDED);
+            break;
+        case EC_ERRORABORT:
+        case EC_STREAM_ERROR_STOPPED:
+            Fail("the graph has stopped", p1);
+            return;
+        case EC_PAUSED:                     // comes with each step
+        case EC_CLOCK_CHANGED:
+            break;
+        default:
+            Log("event 0x%02lX (0x%lX, 0x%lX)", code, p1, p2);
+            break;
+        }
+    }
+}
+
+void GraphPlayer::Fail(const char *why, long code)
+{
+    if (m_state == STATE_FAILED) return;
+    Log("ERROR %s (0x%08lX)", why, code);
+    m_state = STATE_FAILED;
+    m_winding = m_starting = false;
+    m_control->Stop();
+    m_host->OnPlayerEvent(PLAYER_DISCONNECTED);
+}
+
+void GraphPlayer::Command()
+{
+    bool start, pause, wind;
+    long ms, rate;
+    int direction;
+    HRESULT hr;
+
+    EnterCriticalSection(&m_lock);
+    start = m_wantStart;
+    pause = m_wantPause;
+    wind = m_wantWind;
+    direction = m_windDirection;
+    ms = m_startMs;
+    rate = m_startRate;
+    m_wantStart = m_wantPause = m_wantWind = false;
+    LeaveCriticalSection(&m_lock);
+    if (m_state == STATE_FAILED) return;
+    if (start) {
+        m_quiet = false;
+        DoStart(ms, rate);
+    }
+    if (start || pause) m_winding = false;
+    if (wind) DoWind(direction);
+    else if (pause && m_state == STATE_SCANNING) {
+        Seek(m_position);
+        m_state = STATE_PAUSED;
+    } else if (pause && m_state == STATE_PLAYING) {
+        m_state = STATE_PAUSED;
+        m_starting = false;
+        hr = m_control->Pause();
+        Log("paused at %lu ms (0x%08lX)", (unsigned long)m_position, hr);
+    }
+}
+
+bool GraphPlayer::Seek(unsigned long ms)
+{
+    LONGLONG at = (LONGLONG)ms * UNITS;
+    DWORD start = GetTickCount();
+    HRESULT hr = m_seeking->SetPositions(&at, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+
+    Log("%sseek to %lu ms: 0x%08lX in %lu ms", FAILED(hr) ? "ERROR " : "", ms, hr, GetTickCount() - start);
+    if (SUCCEEDED(hr)) m_position = ms;
+    return SUCCEEDED(hr);
+}
+
+void GraphPlayer::DoStart(long ms, long rate)
+{
+    unsigned long position = m_position, difference;
+    HRESULT hr;
+
+    if (ms < 0) ms = m_state == STATE_ENDED ? 0 : (long)position;
+    if (m_duration != 0 && (unsigned long)ms > m_duration) ms = m_duration;
+    difference = (unsigned long)ms > position ? ms - position : position - ms;
+    if (rate != 1000) {
+        DoScan(ms, rate);
+        return;
+    }
+    // After an error in Seek it goes on from where it is
+    if (m_state == STATE_PLAYING && difference < SAME_PLACE_MS) return;
+    if (m_state == STATE_ENDED || m_state == STATE_SCANNING ||
+        difference >= (m_state == STATE_PAUSED ? SAME_PLACE_MS : 1)) Seek(ms);
+    m_startSince = GetTickCount();
+    m_starting = true;
+    m_state = STATE_PLAYING;
+    hr = m_control->Run();
+    Log("play from %ld ms (0x%08lX)", ms, hr);
+    if (FAILED(hr)) Fail("the graph does not start", hr);
+}
+
+void GraphPlayer::DoWind(int direction)
+{
+    static const long RATES[] = { 8000, 16000, 32000 };
+    static const int COUNT = sizeof(RATES) / sizeof(RATES[0]);
+    int i = 0;
+
+    if (direction == 0) {
+        if (!m_winding) return;
+        m_winding = false;
+        m_quiet = true;
+        DoStart(-1, 1000);
+        return;
+    }
+    if (m_state != STATE_PLAYING && m_state != STATE_SCANNING) return;
+    if (m_state == STATE_SCANNING && (m_rate > 0) == (direction > 0))
+        while (i < COUNT - 1 && RATES[i] <= (m_rate > 0 ? m_rate : -m_rate)) i++;
+    m_winding = true;
+    DoScan(m_position, direction > 0 ? RATES[i] : -RATES[i]);
+}
+
+// As in MediaPlayer: the graph waits, and the position moves by the clock
+void GraphPlayer::DoScan(unsigned long ms, long rate)
+{
+    if (m_state == STATE_PLAYING) m_control->Pause();
+    m_starting = false;
+    m_state = STATE_SCANNING;
+    m_rate = rate;
+    m_scanFrom = m_position = ms;
+    m_scanSince = GetTickCount();
+    Log("scanning from %lu ms, %ld times the speed", ms, rate / 1000);
+    if (!m_winding) m_host->OnPlayerEvent(PLAYER_BUFFERED);
+}
+
+void GraphPlayer::Scan()
+{
+    __int64 at = m_scanFrom + (__int64)(GetTickCount() - m_scanSince) * m_rate / 1000;
+
+    if (at < 0) at = 0;
+    if (m_duration != 0 && at > (__int64)m_duration) at = m_duration;
+    m_position = (unsigned long)at;
+    if (at == 0 && m_rate < 0 && m_winding) {
+        DoWind(0);
+        return;
+    }
+    if ((at == 0 && m_rate < 0) || (m_duration != 0 && at == (__int64)m_duration && m_rate > 0)) {
+        m_state = STATE_ENDED;
+        m_winding = false;
+        m_host->OnPlayerEvent(PLAYER_ENDED);
+    }
+}

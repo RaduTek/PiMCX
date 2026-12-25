@@ -36,9 +36,18 @@ public:
     int opened, closed;
     bool later;
 
-    Host() : active(0), reason(0), opened(0), closed(0), later(false) {}
+    Host() : active(0), reason(0), opened(0), closed(0), later(false), pauses(0), volume(99), speed(0) {}
     bool OnOpenMedia(const string &url) { CHECK(url == "rtsp://x/"); opened++; return later; }
     void OnCloseMedia() { closed++; }
+    std::vector<long> starts;
+    int pauses;
+    unsigned long volume;
+    long OnStartMedia(long ms, long rate) { starts.push_back(ms); speed = rate; return rate == 500 ? 1000 : rate; }
+    long speed;
+    void OnPauseMedia() { pauses++; }
+    unsigned long MediaDuration() { return 276240; }
+    unsigned long MediaPosition() { return 12345; }
+    void OnVolume(unsigned long v) { volume = v; }
     void SendReply(int, const string &data) { sent.push_back(data); }
     void OnShellActive() { active++; }
     void OnShellDisconnect(unsigned long r) { reason = r; }
@@ -102,6 +111,18 @@ static void TestOpenLater(Session *s, Host *h)
     CHECK(h->sent.size() == before + 1 && LastResult(*h, first) == 0);
     s->OpenMediaDone(true);
     CHECK(h->sent.size() == before + 1);
+    // Start: time, preroll, rate, bandwidth; the reply has the granted rate. Times in replies: 10 ms.
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 2, B32(0) + B32(2500) + B32(0) + B32(1) + B32(0x3F800000) + B32(0) + B32(0)) == B32(0) + B32(0x3F800000));
+    CHECK(h->speed == 1000);
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 2, string(8, '\xFF') + B32(0) + B32(1) + B32(0xC0400000) + B32(0) + B32(0)) == B32(0) + B32(0xC0400000));
+    CHECK(h->speed == -3000);
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 2, string(8, '\xFF') + B32(0) + B32(1) + B32(0x3F000000) + B32(0) + B32(0)) == B32(0) + B32(0x3F800000));
+    CHECK(h->starts.size() == 3 && h->starts[0] == 2500 && h->starts[1] == -1);
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 5, "") == B32(0) + B32(0) + B32(27624));
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 6, "") == B32(0) + B32(0) + B32(1234));
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 3, "") == B32(0) && h->pauses == 1);
+    CHECK(h->volume == 1000);
+    before += 6;
     // A second call or CloseMedia ends the first one
     call = OpenCall();
     first = s_request;
@@ -113,6 +134,30 @@ static void TestOpenLater(Session *s, Host *h)
     s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
     CHECK(h->sent.size() == before + 4 && LastResult(*h, s_request) == 0 && h->closed == 1);
     h->later = false;
+}
+
+// We call the PC's event service
+static void TestEvents(Session *s, Host *h)
+{
+    string call = B32(16) + string("\0\1", 2) + B32(DSLR_REQUEST) + B32(++s_request) + B32(1) + B32(8) + B32(32) +
+        string(2, '\0') + string(16, 'c') + string(16, 'd'), answer;
+    size_t n = h->sent.size();
+    DslrMessage m;
+
+    s->MediaEvent(MEDIA_ENDED);             // nobody listens
+    CHECK(h->sent.size() == n);
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    CHECK(h->sent.size() == n + 2);
+    if (h->sent.size() != n + 2) return;
+    CHECK(DslrParse((const unsigned char *)h->sent[n].data(), h->sent[n].size(), &m) == h->sent[n].size());
+    CHECK(m.call == DSLR_REQUEST && m.serviceHandle == 0 && m.functionHandle == 0 && m.argsSize == 36);
+    CHECK(string((const char *)m.args, m.argsSize) == string(16, 'c') + string(16, 'd') + B32(1));
+    answer = B32(8) + string("\0\1", 2) + B32(DSLR_RESPONSE) + B32(m.requestHandle) + B32(4) + string(2, '\0') + B32(0);
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)answer.data(), answer.size());
+    CHECK(h->sent.size() == n + 2 && h->log.back() == "avctrl: creating the event service answered: 0x00000000");
+    s->MediaEvent(MEDIA_ENDED);
+    CHECK(DslrParse((const unsigned char *)h->sent.back().data(), h->sent.back().size(), &m) != 0);
+    CHECK(m.serviceHandle == 1 && m.functionHandle == 0 && string((const char *)m.args, m.argsSize) == B32(0) + B32(2));
 }
 
 static void TestSession()
@@ -163,7 +208,8 @@ static void TestSession()
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 0, Name("rtsp://x/") + B32(0) + B32(30)) != ok);
     CHECK(h.opened == 1);
     TestOpenLater(&s, &h);
-    CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 8, string(32, 'c')).size() == 8);
+    TestEvents(&s, &h);
+    CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 3, "") != ok);     // nothing is open
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 1, 6, "") == ok + string(8, '\0'));
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 3, 0, "x") == unknown);
     CHECK(Call(&s, &h, CHANNEL_MEDIA, 0, 1, B32(2)) == ok);

@@ -15,7 +15,7 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - `core/`: portable code: discovery, pairing, RDP, virtual channels, RTSP/RTP, depacketizing, UI
   scene. No CE-only or Pi-only calls; everything it needs from the system goes through a small
   interface that `platform/` implements.
-- `platform/ce/`: the device application: `vcmmal` decode, `vc4disp` video overlay and ARGB UI plane,
+- `platform/ce/`: the device application: DirectShow graph, `vcmmal` decode, `vc4disp` video overlay and ARGB UI plane,
   waveOut, remote and keyboard input.
 - `platform/shared/`: Winsock code that is the same on the device and the desktop.
 - `platform/win32/`: desktop test harness for `core/`, run on the host PC against a real Media Center

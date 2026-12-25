@@ -104,7 +104,7 @@ size_t RtspParse(const char *data, size_t size, RtspMessage *m)
 //------------------------------------------------------------------------------
 
 // "name=value" between semicolons; the value can be in quotes
-static string Parameter(const string &list, const char *name)
+string RtspParameter(const string &list, const char *name)
 {
     size_t pos = 0, end, size = strlen(name);
     string value;
@@ -122,6 +122,27 @@ static string Parameter(const string &list, const char *name)
         pos = end;
     }
     return "";
+}
+
+// url=audio;seq=3328;rtptime=50172, url=video;seq=26804;rtptime=30968
+bool RtspRtpInfo(const string &header, const string &control, unsigned short *sequence, unsigned long *time)
+{
+    size_t pos, end;
+    string entry, url;
+
+    for (pos = 0; pos < header.size(); pos = end + 1) {
+        end = header.find(',', pos);
+        if (end == string::npos) end = header.size();
+        entry = header.substr(pos, end - pos);
+        url = RtspParameter(entry, "url");
+        if (url != control && (url.size() <= control.size() ||
+            url.compare(url.size() - control.size() - 1, string::npos, "/" + control) != 0)) continue;
+        if (RtspParameter(entry, "seq").empty()) return false;
+        *sequence = (unsigned short)strtoul(RtspParameter(entry, "seq").c_str(), NULL, 10);
+        *time = strtoul(RtspParameter(entry, "rtptime").c_str(), NULL, 10);
+        return true;
+    }
+    return false;
 }
 
 static int Digit(char c)
@@ -245,14 +266,14 @@ bool SdpParse(const string &text, SdpDescription *d)
             if (i == string::npos || atoi(line.c_str() + 7) != s->payload || s->payload < 0) continue;
             s->parameters = line.substr(i + 1);
             if (Same(s->encoding, "x-wmf-pf")) {
-                s->codec = Parameter(s->parameters, "codec");
-                MediaType(Parameter(s->parameters, "config"), s);
+                s->codec = RtspParameter(s->parameters, "codec");
+                MediaType(RtspParameter(s->parameters, "config"), s);
             } else if (Same(s->encoding, "wmv")) {
-                s->codec = Parameter(s->parameters, "version");
-                s->width = atol(Parameter(s->parameters, "width").c_str());
-                s->height = atol(Parameter(s->parameters, "height").c_str());
-                s->bitRate = strtoul(Parameter(s->parameters, "bitrate").c_str(), NULL, 10);
-                s->codecData = FromHex(Parameter(s->parameters, "config"));
+                s->codec = RtspParameter(s->parameters, "version");
+                s->width = atol(RtspParameter(s->parameters, "width").c_str());
+                s->height = atol(RtspParameter(s->parameters, "height").c_str());
+                s->bitRate = strtoul(RtspParameter(s->parameters, "bitrate").c_str(), NULL, 10);
+                s->codecData = FromHex(RtspParameter(s->parameters, "config"));
             }
         }
     }
@@ -262,7 +283,7 @@ bool SdpParse(const string &text, SdpDescription *d)
 string SdpSummary(const SdpStream &s)
 {
     char text[160];
-    string rate = Parameter(s.parameters, "samplerate");
+    string rate = RtspParameter(s.parameters, "samplerate");
 
     if (s.kind == "video" && s.codec.empty()) return s.kind + ": " + s.encoding;     // no details, as for MPEG-2
     if (s.kind == "video") {
@@ -273,8 +294,8 @@ string SdpSummary(const SdpStream &s)
         sprintf(text, "%d channels, clock %d Hz", s.channels, s.clock);
     } else {
         sprintf(text, "%d channels, %.12s Hz, %.12s bit/s, profile %.8s", s.channels,
-            rate.c_str(), Parameter(s.parameters, "bitrate").c_str(),
-            Parameter(s.parameters, "profile").c_str());
+            rate.c_str(), RtspParameter(s.parameters, "bitrate").c_str(),
+            RtspParameter(s.parameters, "profile").c_str());
     }
     return s.kind + ": " + s.encoding + ", " + text;
 }

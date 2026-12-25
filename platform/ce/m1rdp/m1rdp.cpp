@@ -8,8 +8,10 @@
 // from m1rdp.ini and opens the extender's virtual channels. core/session
 // answers the control channels, core/splash and core/scene follow the scene
 // data, and uiplane draws it on the display driver's UI plane. core/sounds and
-// soundout play the sounds, core/remote and remoteinput translate the remote's
-// buttons. Logs to the window and to m1rdp.log and records the scene data in m1rdp.splash (all files next to the exe). See README.md.
+// soundout play the sounds, mediaplayer plays music that the PC converts, graphplayer the
+// original files, core/remote and remoteinput translate the remote's buttons. Logs to the
+// window and to m1rdp.log and records the scene data in m1rdp.splash (all files next to the
+// exe). See README.md.
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include <windows.h>
@@ -27,17 +29,21 @@
 #include "../../../core/sounds.h"
 #include "../../../core/splash.h"
 #include "../filewriter.h"
+#include "../graphplayer.h"
 #include "../remoteinput.h"
 #include "../soundout.h"
 #include "../uiplane.h"
-#include "../../shared/mediaprobe.h"
+#include "../../shared/mediaplayer.h"
+#include "../../shared/qosport.h"
+#include "../../shared/waveout.h"
 
 #define WM_APP_SEND         (WM_APP + 1)    // lParam: SENDITEM *
 #define WM_APP_ENDED        (WM_APP + 2)    // the control has disconnected
 #define WM_APP_PING         (WM_APP + 4)    // lParam: GetTickCount, from KeysThread
 #define WM_APP_LOG          (WM_APP + 3)    // lParam: std::string *, from another thread
 #define WM_APP_REMOTE       (WM_APP + 5)    // see remoteinput.h
-#define WM_APP_PROBED       (WM_APP + 6)    // from s_probe: OpenMedia can be answered
+#define WM_APP_OPENED       (WM_APP + 6)    // from s_player, lParam: s_mediaNumber; OpenMedia can be answered
+#define WM_APP_MEDIA        (WM_APP + 7)    // from s_player: PlayerEvent, s_mediaNumber
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
 #define TIMER_HELLO         3
@@ -71,6 +77,8 @@ typedef struct {
 } SENDITEM;
 
 static HWND s_hMain, s_hView, s_hList;
+static HWND s_hBlack;               // covers the desktop below the video, see ShowBlack
+static void ShowBlack(void);
 static HANDLE s_hKeysEnd;
 static volatile BOOL s_fExitKeys;
 static FileWriter s_log, s_record;  // the second: scene data, for platform/win32/splashdump
@@ -78,12 +86,12 @@ static DWORD s_startTick, s_connectedTick;
 static BOOL s_fConnecting, s_fClosing;
 static CHANNELSTATE s_state[CHANNEL_COUNT];
 
-static WCHAR s_host[128], s_user[128], s_domain[128], s_password[256];
+static WCHAR s_hostName[128], s_user[128], s_domain[128], s_password[256];
 static int s_port = 3390, s_width = 1280, s_height = 720;
 static BOOL s_fWrap = TRUE;
 static int s_compress = -1;         // of the RDP connection; -1: as the control wants
 static char s_caps[256];             // "" = SESSION_DEFAULT_CAPS
-static BOOL s_fRecord = FALSE, s_fDisplay = TRUE, s_fSounds = TRUE;
+static BOOL s_fRecord = FALSE, s_fDisplay = TRUE, s_fSounds = TRUE, s_fFiles = TRUE;
 static DWORD s_recorded;
 
 static IUnknown *s_pControl;
@@ -156,7 +164,7 @@ static UiPlane s_plane;             // while it runs, s_splash and s_scene are i
 
 static void Setting(const char *name, const char *value)
 {
-    if (_stricmp(name, "Host") == 0) SetText(s_host, 128, value);
+    if (_stricmp(name, "Host") == 0) SetText(s_hostName, 128, value);
     else if (_stricmp(name, "User") == 0) SetText(s_user, 128, value);
     else if (_stricmp(name, "Domain") == 0) SetText(s_domain, 128, value);
     else if (_stricmp(name, "Password") == 0) SetText(s_password, 256, value);
@@ -175,6 +183,7 @@ static void Setting(const char *name, const char *value)
     }
     else if (_stricmp(name, "Record") == 0) s_fRecord = atoi(value) != 0;
     else if (_stricmp(name, "Sounds") == 0) s_fSounds = atoi(value) != 0;
+    else if (_stricmp(name, "Files") == 0) s_fFiles = atoi(value) != 0;
     else if (_stricmp(name, "Display") == 0) s_fDisplay = atoi(value) != 0;
     else Log("m1rdp.ini: unknown setting \"%.32s\" ignored", name);
 }
@@ -210,11 +219,11 @@ static BOOL ReadSettings(void)
     }
     memset(buf, 0, sizeof(buf));
 
-    if (s_host[0] == 0 || s_user[0] == 0 || s_password[0] == 0) {
+    if (s_hostName[0] == 0 || s_user[0] == 0 || s_password[0] == 0) {
         Log("ERROR m1rdp.ini needs Host, User and Password");
         return FALSE;
     }
-    Log("host %ls port %d, %dx%d, wrap %d (password not logged)", s_host, s_port,
+    Log("host %ls port %d, %dx%d, wrap %d (password not logged)", s_hostName, s_port,
         s_width, s_height, s_fWrap);
     if (s_caps[0] == 0) strcpy(s_caps, SESSION_DEFAULT_CAPS);
     Log("capabilities: %s", s_caps);
@@ -262,10 +271,19 @@ static void SendQueued(SENDITEM *p)
     delete p;
 }
 
-static MediaProbe s_probe;
-static LONG s_probeNumber;          // changes only while no probe runs
+static WaveOut s_music;             // belongs to s_player
+static MediaPlayer s_player;        // RTSP: converted by the PC
+static GraphPlayer s_graph;         // HTTP: original files
+static BOOL s_fGraph;               // which of them has the medium
+static LONG s_mediaNumber;          // changes only while no medium is open
 
-class CHost : public SessionHost, public SplashHost, public MediaProbeHost
+static void CloseMedia(void)
+{
+    s_player.Close();
+    s_graph.Close();
+}
+
+class CHost : public SessionHost, public SplashHost, public GraphPlayerHost, public QosPortHost
 {
 public:
     void SendReply(int channel, const std::string &data) { QueueSend(channel, data); }
@@ -275,21 +293,48 @@ public:
         Log("*** ShellDisconnect: reason %lu (2 = initialization error, 15 = closed by the user)", reason);
     }
     void OnLog(const std::string &text) { Log("%s", text.c_str()); }
-    // Until there is a player: ask the PC what it would send, then refuse
     bool OnOpenMedia(const std::string &url)
     {
-        s_probe.Stop();
-        s_probeNumber++;
-        return s_probe.Start(url, this);
+        CloseMedia();
+        s_mediaNumber++;
+        s_fGraph = url.compare(0, 5, "http:") == 0;
+        if (!s_fGraph) return s_player.Open(url, &s_music, this);
+        return s_fFiles && s_graph.Open(url, this);
     }
-    void OnCloseMedia() { s_probe.Stop(); }
-    // These two come from the probe's thread
-    void OnProbeLog(const std::string &text)
+    void OnCloseMedia() { CloseMedia(); }
+    long OnStartMedia(long ms, long rate)
+    {
+        if (s_fGraph) s_graph.Start(ms, rate);
+        else s_player.Start(ms, rate);
+        return MediaPlayer::MediaRate(rate);
+    }
+    void OnPauseMedia()
+    {
+        if (s_fGraph) s_graph.Pause();
+        else s_player.Pause();
+    }
+    unsigned long MediaDuration() { return s_fGraph ? s_graph.DurationMs() : s_player.DurationMs(); }
+    unsigned long MediaPosition() { return s_fGraph ? s_graph.PositionMs() : s_player.PositionMs(); }
+    void OnVolume(unsigned long volume)
+    {
+        s_player.SetVolume(volume);
+        s_graph.SetVolume(volume);
+    }
+    // These five come from the players' threads
+    void OnPlayerLog(const std::string &text)
     {
         std::string *p = new std::string("media: " + text);
         if (!PostMessage(s_hMain, WM_APP_LOG, 0, (LPARAM)p)) delete p;
     }
-    void OnProbeDone(bool described) { PostMessage(s_hMain, WM_APP_PROBED, described, s_probeNumber); }
+    void OnPlayerOpened(bool ok) { PostMessage(s_hMain, WM_APP_OPENED, ok, s_mediaNumber); }
+    void OnPlayerEvent(PlayerEvent event) { PostMessage(s_hMain, WM_APP_MEDIA, event, s_mediaNumber); }
+    void OnPlayerVideo(int width, int height) { s_plane.ShowVideo(width, height); }
+    bool PlayerVideoArea(RECT *area, RECT *source) { return s_plane.VideoArea(area, source); }
+    void OnQosLog(const std::string &text)
+    {
+        std::string *p = new std::string("qos: " + text);
+        if (!PostMessage(s_hMain, WM_APP_LOG, 0, (LPARAM)p)) delete p;
+    }
     void SendSplash(const std::string &data) { QueueSend(CHANNEL_SPLASH, data); }
     // Comes from the drawing thread, which must not wait for the window
     void OnSplashLog(const std::string &text)
@@ -300,6 +345,7 @@ public:
 };
 
 static CHost s_sessionHost;
+static QosPort s_qosPort;
 static Session s_session;
 static Splash s_splash;
 static Scene s_scene;
@@ -336,7 +382,7 @@ static void StartSession(void)
     SessionSettings settings;
     char host[128];
 
-    WideCharToMultiByte(CP_ACP, 0, s_host, -1, host, sizeof(host), NULL, NULL);
+    WideCharToMultiByte(CP_ACP, 0, s_hostName, -1, host, sizeof(host), NULL, NULL);
     settings.hostAddress = host;
     settings.caps = s_caps;
     s_session.Init(&s_sessionHost, settings);
@@ -490,7 +536,8 @@ static void Disconnected(LONG reason)
         s_plane.Stop();
     }
     s_soundOut.Stop();
-    s_probe.Stop();
+    CloseMedia();
+    ShowBlack();
     PostMessage(s_hMain, WM_APP_ENDED, 0, 0);
 }
 
@@ -785,7 +832,7 @@ static BOOL Connect(void)
         MultiByteToWideChar(CP_ACP, 0, SESSION_CHANNEL_NAMES[i], -1, channels + n, 128 - n);
     }
 
-    if (!PutString("Server", &IMsTscAx::put_Server, s_host)) return FALSE;
+    if (!PutString("Server", &IMsTscAx::put_Server, s_hostName)) return FALSE;
     if (!PutString("UserName", &IMsTscAx::put_UserName, s_user)) return FALSE;
     if (s_domain[0] != 0 && !PutString("Domain", &IMsTscAx::put_Domain, s_domain)) return FALSE;
     LogHr("DesktopWidth", s_pClient->put_DesktopWidth(s_width));
@@ -860,6 +907,7 @@ static void LogSummary(void)
     LogFrames("in total", s_total);
     Log("sounds: %lu played, %ld failed (last error %u), opening the device took up to %lu ms", s_sounds.Played(),
         s_soundOut.Failed(), (unsigned)s_soundOut.LastError(), s_soundOut.SlowestOpenMs());
+    Log("qos: %lu connections", s_qosPort.Connections());
     Log("M4 user interface drawn: %s", s_total.frames != 0 ? "YES" : "NO");
 }
 
@@ -928,11 +976,30 @@ static void QueuePress(const RemoteButton *button)
     if (s_presses.size() == 1) SendPresses();       // otherwise the timer is running
 }
 
+// The PC offers no other speeds for music, so Media Center drops the request
+// before it gets to us (docs/protocol.md). The player winds alone and Media Center
+// only sees the position. Play then goes on from there.
+static BOOL WindMedia(const RemoteButton *button)
+{
+    int direction;
+
+    switch (button->command) {
+    case 0x14: direction = 1; break;        // Fast forward
+    case 0x15: direction = -1; break;       // Rewind
+    case 0x16:                              // Play
+    case 0x6E: direction = 0; break;        // Play/Pause
+    default: return FALSE;
+    }
+    if (!(s_fGraph ? s_graph.Wind(direction) : s_player.Wind(direction))) return FALSE;
+    Log("remote: %s, for the player", button->name);
+    return TRUE;
+}
+
 static void RemoteMessage(WPARAM what, LPARAM value)
 {
     switch (what) {
     case REMOTE_BUTTON:
-        if (s_connectedTick != 0) QueuePress((const RemoteButton *)value);
+        if (s_connectedTick != 0 && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
         break;
     case REMOTE_UNKNOWN:
         Log("remote: button 0x%02lX is not known", (DWORD)value);
@@ -1132,6 +1199,22 @@ static void LogLoad(void)
     s_last = now;
 }
 
+// The desktop would be visible where the user interface is transparent for the
+// video and there is no picture yet. The window exists from the start and keeps
+// its place in the Z order: a video window comes later, so it is always above.
+// The renderer hides the video when its window is covered.
+static void ShowBlack(void)
+{
+    static BOOL s_fShown;
+    BOOL fShow = Exclusive() && s_plane.Running() && s_plane.Error()[0] == 0;
+
+    if (s_hBlack == NULL || fShow == s_fShown) return;
+    s_fShown = fShow;
+    SetWindowPos(s_hBlack, NULL, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN),
+        SWP_NOZORDER | SWP_NOACTIVATE | (fShow ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    if (fShow) UpdateWindow(s_hBlack);
+}
+
 static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
@@ -1146,6 +1229,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_APP_PING:
         if (GetTickCount() - (DWORD)lParam > s_heldWorst) s_heldWorst = GetTickCount() - (DWORD)lParam;
         InterlockedExchange((LONG *)&s_fPinged, 0);
+        ShowBlack();
         return 0;
 
     case WM_APP_LOG:
@@ -1153,8 +1237,12 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         delete (std::string *)lParam;
         return 0;
 
-    case WM_APP_PROBED:
-        if (lParam == s_probeNumber) s_session.OpenMediaDone(false);
+    case WM_APP_OPENED:
+        if (lParam == s_mediaNumber) s_session.OpenMediaDone(wParam != 0);
+        return 0;
+
+    case WM_APP_MEDIA:
+        if (lParam == s_mediaNumber) s_session.MediaEvent((MediaEventKind)wParam);
         return 0;
 
     case WM_APP_REMOTE:
@@ -1222,8 +1310,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         s_remote.Stop();
         s_plane.Stop();
         s_soundOut.Stop();
-        s_probe.Stop();
+        CloseMedia();
         DestroyControl();
+        if (s_hBlack != NULL) DestroyWindow(s_hBlack);
+        s_hBlack = NULL;
         PostQuitMessage(0);
         return 0;
     }
@@ -1253,6 +1343,13 @@ static BOOL CreateWindows(HINSTANCE hInst)
     s_hList = CreateWindow(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
         0, 0, 0, 0, s_hMain, NULL, hInst, NULL);
     if (s_hView == NULL || s_hList == NULL) return FALSE;
+    wc.lpfnWndProc = DefWindowProc;
+    wc.hCursor = NULL;
+    wc.lpszClassName = L"PiMcxBlack";
+    // Without an owner: it would come to the front together with that
+    if (RegisterClass(&wc)) s_hBlack = CreateWindowEx(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP,
+        0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), NULL, NULL, hInst, NULL);
+    if (s_hBlack == NULL) Log("ERROR no black window (%lu)", GetLastError());
     Layout();
     ShowWindow(s_hMain, SW_SHOW);
     UpdateWindow(s_hMain);
@@ -1284,11 +1381,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         if (ReadSettings() && CreateControl() && Connect()) SetTimer(s_hMain, TIMER_ALIVE, ALIVE_MS, NULL);
         else Log("not connected; close the window to exit");
         s_remote.Start(s_hMain, WM_APP_REMOTE);
+        if (!s_qosPort.Start(&s_sessionHost)) Log("ERROR no port %d: songs start later", QOS_PORT);
 
         while (GetMessage(&msg, NULL, 0, 0) > 0) {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
+        s_qosPort.Stop();
         CoUninitialize();
     }
     SetEvent(s_hKeysEnd);

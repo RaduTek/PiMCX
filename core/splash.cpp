@@ -464,7 +464,20 @@ string Splash::Put(unsigned long v) const
 
 void Splash::Reply(unsigned long context, unsigned long object, long number, unsigned long arg1, unsigned long arg2)
 {
-    SendBuffer(context, Put(MESSAGE_HEADER + 8) + Put((unsigned long)number) + Put(object) + Put(arg1) + Put(arg2));
+    unsigned long args[2];
+
+    args[0] = arg1;
+    args[1] = arg2;
+    Reply(context, object, number, args, 2);
+}
+
+void Splash::Reply(unsigned long context, unsigned long object, long number, const unsigned long *args, size_t count)
+{
+    string message = Put((unsigned long)(MESSAGE_HEADER + 4 * count)) + Put((unsigned long)number) + Put(object);
+    size_t i;
+
+    for (i = 0; i < count; i++) message += Put(args[i]);
+    SendBuffer(context, message);
 }
 
 void Splash::SendBuffer(unsigned long context, const string &message)

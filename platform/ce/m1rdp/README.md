@@ -7,8 +7,9 @@ data that Media Center then sends, and `platform/ce/uiplane` draws it on the dis
 
 Keyboard and remote belong to Media Center while its interface is shown (`platform/ce/remoteinput`, `core/remote`):
 no key reaches Windows CE except volume and mute. **Scroll Lock** hides the interface and gives them back. Sounds of the
-user interface are played (`core/sounds`, `platform/ce/soundout`). Playback is refused with an error until
-there is a player (M6), but first `platform/shared/mediaprobe` asks the PC what it would send and logs it.
+user interface are played (`core/sounds`, `platform/ce/soundout`). `platform/shared/mediaplayer` plays music
+that the PC sends as PCM; it describes everything else in the log and refuses it. Media Center then offers the next form.
+`platform/ce/graphplayer` plays the original files, sound and video, with CE's DirectShow filters (`Files=0` turns it off).
 
 ## Build
 Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
@@ -53,7 +54,20 @@ names and pictures from the library included: keep it private. On the desktop,
 | `remote: OK, after 3 tries` | The control refused at first; it is tried for a second |
 | `remote: button 0x..` | A button that `core/remote` does not know |
 | `sounds:` | In the summary: sounds played and failed |
-| `media: *** video: ...` | What the PC offers for the item that was played: codec, size, rate. The other `media:` lines are the full answer, without the title |
+| `media: *** audio: ...`, `video:` | What the PC offers for the item: codec, size, rate. The lines after it are the full answer, without the title |
+| `media: http: *** file of ...` | An original file: size, kind, and whether its index is at the end |
+| `media: http: request ...` | What CE's filters read from it, and how much they got; the first 40 |
+| `media: RenderFile 0x...` | The DirectShow graph; 0x0000.... = it can be played. After it the filters and what goes between them |
+| `media: diagnosis: ...` | The graph could not be built: how far it gets step by step |
+| `splash: told Media Center the size of the video` | Only then it draws the video |
+| `media: video (...) to (...)` | Which part of the video is shown, and where on the screen. First our own guess, then what Media Center wants |
+| `media: running after` | Time from Start until the graph runs |
+| `media: packet of ...` | The first three RTP packets, up to 40 bytes |
+| `remote: ..., for the player` | Fast forward, Rewind, or Play after them: Media Center does not get the button |
+| `qos: ...` | Windows wants to measure the network before a medium starts; the first three times. The summary has the number |
+| `media: scanning from ...` | Fast forward or rewind, with its speed |
+| `media: playing: ...` | Every 10 s: position, sound waiting, speed of the PC's data (100 % is right), lost packets, interruptions |
+| `event ... answered: 0x00000000` | The PC has accepted our word that the sound has started or ended |
 | `UI in total` | In the summary at the end: frame times of the whole session |
 
 `m1rdp.ini.example` explains the settings. The log never contains the password, but it does contain the

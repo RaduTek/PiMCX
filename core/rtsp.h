@@ -35,6 +35,11 @@ std::string RtspRequest(const char *method, const std::string &url, int number, 
 #define RTSP_BAD    ((size_t)-1)
 size_t RtspParse(const char *data, size_t size, RtspMessage *message);
 
+// The value of "name=value" in a list with semicolons, without quotes; "" if it is not there
+std::string RtspParameter(const std::string &list, const char *name);
+// RTP-Info: the first packet of a stream (in ANNOUNCE: the one after the last)
+bool RtspRtpInfo(const std::string &header, const std::string &control, unsigned short *sequence, unsigned long *time);
+
 struct SdpStream
 {
     std::string kind;                       // "audio", "video"

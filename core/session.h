@@ -41,7 +41,17 @@ public:
     virtual bool OnOpenMedia(const std::string &) { return false; }
     // The PC has closed the medium, or OpenMedia is not waited for any more
     virtual void OnCloseMedia() {}
+    // Only while a medium is open. Times in milliseconds; -1 = go on where it was paused.
+    // Speeds in thousandths, negative = backwards; returns the one it plays with.
+    virtual long OnStartMedia(long, long) { return 1000; }
+    virtual void OnPauseMedia() {}
+    virtual unsigned long MediaDuration() { return 0; }
+    virtual unsigned long MediaPosition() { return 0; }
+    virtual void OnVolume(unsigned long) {}     // 0 (also when muted) to 65535
 };
+
+// [MS-DMCT] 2.2.2.1.2
+enum MediaEventKind { MEDIA_BUFFERED = 1, MEDIA_ENDED = 2, MEDIA_DISCONNECTED = 3 };
 
 class Session
 {
@@ -51,6 +61,7 @@ public:
     // Data that arrived on one of the control channels (not CHANNEL_SPLASH)
     void Receive(int channel, const unsigned char *data, size_t size);
     void OpenMediaDone(bool ok);            // does nothing if nobody waits
+    void MediaEvent(MediaEventKind kind);   // tells the PC
     bool HasCap(const char *name) const;
     unsigned long Heartbeats() const { return m_heartbeats; }
 
@@ -64,11 +75,18 @@ private:
     void MediaCall(int channel, const DslrMessage &m);
     void Reply(int channel, const DslrMessage &m, unsigned long result, const std::string &params);
     void Unknown(int channel, const DslrMessage &m);
+    void Call(int channel, unsigned long service, unsigned long function, const std::string &args, const char *what);
+    void Answer(int channel, const DslrMessage &m);
 
     SessionHost *m_host;
     SessionSettings m_settings;
     std::map<unsigned long, int> m_services[CHANNEL_COUNT];     // by service handle
     unsigned long m_heartbeats, m_muted, m_volume;
+    bool m_mediaOpen;
+    int m_queries;                          // of position and duration that were logged
+    unsigned long m_events;                 // our handle for the PC's event service; 0 = none
+    unsigned long m_lastService, m_lastCall;
+    std::map<unsigned long, std::string> m_calls;   // ours, not answered yet
     bool m_opening;                         // OpenMedia has not been answered
     DslrMessage m_open;                     // the call; its arguments are not valid any more
 };

@@ -72,7 +72,7 @@ bool RasterMatrix::Invert(RasterMatrix *inverse) const
 
 RasterItem::RasterItem()
     : image(NULL), x(0), y(0), width(0), height(0), srcX(0), srcY(0), srcWidth(0), srcHeight(0),
-      color(0xFFFFFFFFu), alpha(1)
+      color(0xFFFFFFFFu), alpha(1), hole(false)
 {
 }
 
@@ -96,6 +96,7 @@ RasterItem &RasterItem::operator=(const RasterItem &item)
     srcHeight = item.srcHeight;
     color = item.color;
     alpha = item.alpha;
+    hole = item.hole;
     gradients = item.gradients;
     bounds = item.bounds;
     return *this;
@@ -117,7 +118,7 @@ bool RasterItem::operator==(const RasterItem &i) const
 {
     return image == i.image && matrix == i.matrix && x == i.x && y == i.y && width == i.width &&
         height == i.height && srcX == i.srcX && srcY == i.srcY && srcWidth == i.srcWidth &&
-        srcHeight == i.srcHeight && color == i.color && alpha == i.alpha && gradients == i.gradients;
+        srcHeight == i.srcHeight && color == i.color && alpha == i.alpha && hole == i.hole && gradients == i.gradients;
 }
 
 // First pixel whose centre is at or after v
@@ -648,6 +649,10 @@ static void Draw(RasterFrame *frame, const RasterRect &clip, const RasterItem &i
         }
 
         // 3. Over what is there
-        BlendRow(out + (left - r.left), &line[0], right - left, 256);
+        if (item.hole) {
+            for (x = left; x < right; x++)
+                out[x - r.left] = Scale(out[x - r.left], 256 - (line[x - left] >> 24));
+        }
+        else BlendRow(out + (left - r.left), &line[0], right - left, 256);
     }
 }

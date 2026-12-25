@@ -62,6 +62,14 @@ Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
 - Pictures (32-bit ARGB, Rasterizer_LoadRawImage) and sounds arrive in data buffers. The PC registers an owner
   for each, just before its only use, and waits for LocalDataBufferCallback_OnComplete: without it, it did
   not free any of 294 buffers; with it, it destroyed all 90 of the next run. Batches in data buffers (predicates) have no owner and are used once.
+- Video: Media Center creates a video pool with a callback (XeDevice_CreateVideoPool), a surface in it, and links both with
+  DynamicSurfaceFactory_CreateVideoInstance. The RDP desktop uses CreateSurfaceInstance instead. It draws the
+  surface only after the extender has told the callback the size of the video. Without that it draws nothing at all: the
+  scene had 0 items while a video filled the screen. The specification does not mention the callback; seen
+  working on the device (sizes 1920x1080 and 1280x720), and read in
+  `Microsoft.MediaCenter.UI.dll` and `ehshell.dll` 6.1.7601: message 1, OnInputChanged, with the pool, the size of the
+  video, its shape (both as width and height), the frame rate as a fraction and a format. Only size and shape are
+  used. Media Center does letterboxing and zoom itself, with the source and target of the draw message.
 - The start and some menus took 20 MB in 50 s, nearly all of it pictures.
 - Going back to a page sends all its pictures again (11 MB for the music library), and their data arrives before the
   messages that show the page. The PC keeps no list of what the extender already had.
@@ -138,15 +146,49 @@ From the M0 captures (SoftSled2 as the extender, a WVC1 `.wmv` file):
 
 SoftSled2 played the audio but showed no video, although the video RTP arrived.
 
+### RTP and control
+From the M0 capture:
+- The first RTP packet can arrive before the reply to PLAY. The capture's receiver report, every 0.5 s, is RR + SDES to the
+  second `server_port`, with `rtcp-fb-ssrc` as our SSRC. The PC sent at the speed of the medium, without filling a buffer first.
+- WMA and `x-wmf-pf` payloads start with a header (0xC1, 16 bytes with times). PCM is plain RFC 3551: big-endian samples
+  directly after the RTP header, in packets of about 1370 bytes. It came at 100 % of real time, without losses.
+- The packet number in ANNOUNCE is the one after the last packet.
+
+[MS-DMCT], the events also confirmed on the device:
+- Start has a time in ms, but GetDuration and GetPosition answer in units of 10 ms.
+- With RegisterMediaEventCallback the PC names a service that the extender creates **on the PC** (function 0 of service 0)
+  and calls (function 0: error code, event): 1 = sound or picture has started, 2 = end, 3 = connection lost.
+- Function 4, not in the specification, is Stop.
+- The speeds in Start are 32-bit floating-point numbers (seen: 0x3F800000 = 1), not whole numbers as specified. After
+  BUFFERING_STOP Media Center sends Start a second time, with "same place".
+
+SoftSled2 found that the PC slows down formats that offer `bfr` (recorded TV) if it gets no buffer reports.
+
 ### What the PC offers
-From our own client (`mediaprobe`), which refused every OpenMedia with 0x800DFF01. For a library file, Media Center then
+From our own client, when it refused every OpenMedia with 0x800DFF01. For a library file, Media Center then
 calls OpenMedia again within a second, with up to four URLs in this order:
 1. RTSP, port 554: the file as it is. "500 Internal Server Error" for M4A and MP4, however often it is repeated.
-2. HTTP, port 10244 (same path): not examined.
+2. HTTP, port 10244 (same path): the original file, as `application/octet-stream` with its length and `Accept-Ranges: bytes`.
+   Seen for M4A and MP4 (they start with `ftyp`). `transferMode.dlna.org` must be `Interactive` for these two and `Streaming`
+   for MP3, otherwise the answer is 406; the answer names the right mode.
 3. RTSP: converted by the PC. This one worked for each file.
-4. HTTP: not examined.
+4. HTTP: for MP4 the original file again.
 
-So a refusal must come at once; the client should not repeat DESCRIBE after 500.
+An item that is itself an HTTP URL, as from an add-in, is offered in the same order, with its own URL instead of 2 and 4. But Media Center
+looks up the host name and puts the IPv4 address into the URL (seen, and read in `ehReplay.dll` 6.1.7601). The extender never gets
+the name, so a server that chooses the site by the `Host` header does not find it.
+
+So a refusal must come at once; the client should not repeat DESCRIBE after 500. Measured with `m1rdp`: 0.82 to 0.85 s from our
+answer to the next OpenMedia, from a successful OpenMedia to Start, and from the Play or Pause button to Start.
+
+Where that time goes: before each OpenMedia and Start, Media Center asks Windows (qWAVE, `QOSAddSocketToFlow`) for the
+bandwidth to the extender (read in `ehReplay.dll` 6.1.7601, Windows 7 SP1). In the M0 captures Windows first sends 6 LLTD
+frames `QosInitializeSink`, 50 ms apart, and then tries TCP port 2177. If nobody answers, the next round starts 0.80 to
+0.87 s after the one before. Measured on Windows 10: a port that refuses at once costs 0.5 s, too, because Windows tries
+again after 0.5 s. `platform/shared/qosport` therefore accepts the connection and ends it. With it, a round on the device
+takes 0.40 to 0.46 s, and Skip to the PLAY of the next M4A song 1.9 s instead of 4.3 s. The PC sends 4 bytes on the
+connection (`01 00 00 01`). The LLTD part, 0.3 s, needs a responder: CE has one with the QoS messages
+(`SYSGEN_LLTD_RESPONDER`).
 
 | File | First RTSP offer | Second RTSP offer (converted) |
 |---|---|---|
@@ -156,6 +198,14 @@ So a refusal must come at once; the client should not repeat DESCRIBE after 500.
 | `.wmv`, WVC1 + WMA | WVC1 and WMA as in the file | `wmv/1000` with WMV3 main profile, 720x576, 1.9 Mbit/s; WMA profile 2, 128 kbit/s |
 | Recorded TV sample | many payload formats, see below | none seen |
 
+- MP4 over RTSP: the H.264 is probably the original stream in other packets. For two files the size of the original gives
+  2177 and 921 kbit/s for everything, and the description 2044 and 790 for the video; the rest fits the original sound.
+  The sound is converted to WMA.
+- Music: Media Center never asks for another speed. After Fast forward or Rewind its symbol only flashes, and there is no
+  call at all. In `ehReplay.dll` 6.1.7601, the class that plays files on an extender passes a speed on only if the PC's own
+  streaming session lists speeds, at least one forward and one back; otherwise it drops the request silently. That is
+  probably the list that the description shows as `DLNA.ORG_PS`, which is missing for MP3 and PCM. It comes from
+  the PC, not from the extender. (Version 6.3.9600 of Windows 8.1 never fills the list, so no file has other speeds there.)
 - Converted items have `DLNA.ORG_PS` missing and `a=type:notstridable`: no trick play speeds. MP3 has none either.
 - Recorded TV: the URL ends with `&WMDRMND=0`; the length is open (`npt=0-`). The description lists every format that could
   come: MPEG-2 video (`vnd.ms.wm-MPV/90000`) or H264 (`x-wmf-pf`), and MPEG audio layer 1 or 2, AC-3 or PCM. The payload

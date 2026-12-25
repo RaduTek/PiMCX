@@ -102,7 +102,8 @@ DWORD WINAPI DrawWorkers::ThreadProc(LPVOID param)
 
 UiPlane::UiPlane()
     : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL), m_threadId(0),
-      m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_error("")
+      m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_videoWidth(0),
+      m_videoHeight(0), m_error("")
 {
     InitializeCriticalSection(&m_lock);
     memset(&m_info, 0, sizeof(m_info));
@@ -239,6 +240,31 @@ UiPlaneStats UiPlane::TakeStats()
     return stats;
 }
 
+void UiPlane::ShowVideo(int width, int height)
+{
+    EnterCriticalSection(&m_lock);
+    m_videoWidth = width;
+    m_videoHeight = height;
+    LeaveCriticalSection(&m_lock);
+}
+
+bool UiPlane::VideoArea(RECT *area, RECT *source)
+{
+    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    RasterRect r;
+
+    EnterCriticalSection(&m_lock);
+    r = m_videoArea;
+    SetRect(source, m_videoSource.left, m_videoSource.top, m_videoSource.right, m_videoSource.bottom);
+    LeaveCriticalSection(&m_lock);
+    if (r.Empty() || m_frame.width <= 0 || m_frame.height <= 0) return false;
+    area->left = r.left * width / m_frame.width;
+    area->top = r.top * height / m_frame.height;
+    area->right = r.right * width / m_frame.width;
+    area->bottom = r.bottom * height / m_frame.height;
+    return true;
+}
+
 DWORD WINAPI UiPlane::ThreadProc(LPVOID param)
 {
     ((UiPlane *)param)->Run();
@@ -313,13 +339,24 @@ void UiPlane::Parse()
 void UiPlane::Frame()
 {
     VC4OVL_REQUEST req;
-    RasterRect changed, area;
+    RasterRect changed, area, source;
     double start = Milliseconds(), drawn, copied, end;
     bool wanted = m_wanted;
+    int width, height;
 
+    EnterCriticalSection(&m_lock);
+    width = m_videoWidth;
+    height = m_videoHeight;
+    LeaveCriticalSection(&m_lock);
+    m_scene->SetVideo(width, height);
     m_scene->Tick(GetTickCount());          // also without a plane: the PC waits for animations
     if (m_buffers[0] == NULL) return;
     changed = m_scene->Draw(&m_frame, m_first);
+    m_scene->VideoArea(&area, &source);
+    EnterCriticalSection(&m_lock);
+    m_videoArea = area;
+    m_videoSource = source;
+    LeaveCriticalSection(&m_lock);
     drawn = Milliseconds();
     if (!changed.Empty()) {
         // This buffer has missed the frame before, too

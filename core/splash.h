@@ -68,6 +68,8 @@ public:
     void SetSink(SplashSink *sink, SplashSink *second = NULL) { m_sinks[0] = sink; m_sinks[1] = second; }
     // Sends a message with two arguments to a callback object of the PC
     void Reply(unsigned long context, unsigned long object, long number, unsigned long arg1, unsigned long arg2);
+    // The same with any number of them
+    void Reply(unsigned long context, unsigned long object, long number, const unsigned long *args, size_t count);
     // The client's half of the handshake; later calls do nothing. Receive does
     // it when the PC speaks first, as Media Center does with BIG=1.
     void SayHello();

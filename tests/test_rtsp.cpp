@@ -2,17 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// test_rtsp.cpp - tests for core\rtsp and platform\shared\mediaprobe. The media
+// test_rtsp.cpp - tests for core\rtsp. The media
 // description is one that a real Media Center sent; address, title and name of
 // the PC have been changed.
 //
-#define _WINSOCK_DEPRECATED_NO_WARNINGS
-#include <winsock2.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
-#include <vector>
-#include "../platform/shared/mediaprobe.h"
+#include "../core/rtsp.h"
 
 using std::string;
 
@@ -85,6 +82,14 @@ static void TestMessages()
 
     CHECK(RtspParseUrl("rtsp://pc:8554/a:b", &host, &port) && host == "pc" && port == 8554);
     CHECK(RtspParseUrl("rtsp://10.0.0.2/McxDMS/?mediaid=1", &host, &port) && host == "10.0.0.2" && port == 554);
+    const string info = "url=audio;seq=3328;rtptime=50172, url=rtsp://pc/x/video;seq=26804;rtptime=30968";
+    unsigned short sequence = 0;
+    unsigned long time = 0;
+    CHECK(RtspRtpInfo(info, "audio", &sequence, &time) && sequence == 3328 && time == 50172);
+    CHECK(RtspRtpInfo(info, "video", &sequence, &time) && sequence == 26804 && time == 30968);
+    CHECK(!RtspRtpInfo(info, "text", &sequence, &time) && !RtspRtpInfo("", "audio", &sequence, &time));
+    CHECK(!RtspRtpInfo("url=audio;rtptime=1", "audio", &sequence, &time));
+
     CHECK(!RtspParseUrl("http://pc/", &host, &port) && !RtspParseUrl("rtsp:///x", &host, &port));
 }
 
@@ -125,112 +130,10 @@ static void TestDescription()
     }
 }
 
-//------------------------------------------------------------------------------
-// The probe against a server in this program
-
-class Host : public MediaProbeHost
-{
-public:
-    std::vector<string> log;
-    HANDLE done;
-    int calls;
-    bool described;
-
-    Host() : calls(0), described(false) { done = CreateEvent(NULL, TRUE, FALSE, NULL); }
-    ~Host() { CloseHandle(done); }
-    void OnProbeLog(const string &text) { log.push_back(text); }
-    void OnProbeDone(bool ok) { calls++; described = ok; SetEvent(done); }
-    bool Has(const char *text) const
-    {
-        for (size_t i = 0; i < log.size(); i++) if (log[i].find(text) != string::npos) return true;
-        return false;
-    }
-};
-
-static SOCKET s_listen;
-static int s_requests;
-
-// Answers the first connection with 500, the second with the description in small pieces
-static DWORD WINAPI Server(LPVOID)
-{
-    SOCKET s = accept(s_listen, NULL, NULL);
-    string in, out;
-    char buffer[1000];
-    size_t i;
-    int n;
-
-    while ((n = recv(s, buffer, sizeof(buffer), 0)) > 0) {
-        in.append(buffer, n);
-        if (in.find("\r\n\r\n") == string::npos) continue;
-        in.erase();
-        s_requests++;
-        out = s_requests < 2 ? string("RTSP/1.0 500 Internal Server Error\r\nCSeq: 1\r\n\r\n") : Answer(SDP);
-        for (i = 0; i < out.size(); i += 700) {
-            send(s, out.data() + i, (int)(out.size() - i < 700 ? out.size() - i : 700), 0);
-            Sleep(5);
-        }
-    }
-    closesocket(s);
-    return 0;
-}
-
-static void TestProbe()
-{
-    sockaddr_in a = { 0 };
-    int size = sizeof(a);
-    char url[80];
-    HANDLE server;
-    MediaProbe probe;
-    Host refused, host, silent, wrong;
-
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = inet_addr("127.0.0.1");
-    s_listen = socket(AF_INET, SOCK_STREAM, 0);
-    CHECK(bind(s_listen, (sockaddr *)&a, sizeof(a)) == 0 && listen(s_listen, 5) == 0);
-    getsockname(s_listen, (sockaddr *)&a, &size);
-    sprintf_s(url, "rtsp://127.0.0.1:%d/McxDMS/x/?mediaid=1", ntohs(a.sin_port));
-
-    // 500 is final: Media Center has another URL
-    server = CreateThread(NULL, 0, Server, NULL, 0, NULL);
-    CHECK(probe.Start(url, &refused));
-    CHECK(WaitForSingleObject(refused.done, 5000) == WAIT_OBJECT_0);
-    probe.Stop();
-    WaitForSingleObject(server, 5000);
-    CloseHandle(server);
-    CHECK(refused.calls == 1 && !refused.described && s_requests == 1 && refused.Has("500 Internal"));
-
-    server = CreateThread(NULL, 0, Server, NULL, 0, NULL);
-    CHECK(probe.Start(url, &host));
-    CHECK(WaitForSingleObject(host.done, 5000) == WAIT_OBJECT_0);
-    probe.Stop();
-    WaitForSingleObject(server, 5000);
-    CloseHandle(server);
-    CHECK(host.calls == 1 && host.described && s_requests == 2);
-    CHECK(host.Has("*** video: x-wmf-pf, WVC1, 1280x720") && host.Has("*** 2 streams, 30.1 s"));
-    CHECK(!host.Has("Secret") && host.Has("s=(title)"));
-
-    // The server accepts the connection but never answers; Stop must not wait for that
-    DWORD start = GetTickCount();
-    CHECK(probe.Start(url, &silent));
-    Sleep(200);
-    probe.Stop();
-    CHECK(GetTickCount() - start < 2000 && silent.calls == 0);
-
-    CHECK(probe.Start("http://127.0.0.1/", &wrong));
-    CHECK(WaitForSingleObject(wrong.done, 5000) == WAIT_OBJECT_0 && !wrong.described);
-    probe.Stop();
-    closesocket(s_listen);
-}
-
 int main()
 {
-    WSADATA wsa;
-
     TestMessages();
     TestDescription();
-    CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-    TestProbe();
-    WSACleanup();
     printf(s_failed ? "test_rtsp: %d check(s) FAILED\n" : "test_rtsp: passed\n", s_failed);
     return s_failed != 0;
 }

@@ -66,7 +66,8 @@ static bool Arg(const DslrMessage &m, size_t index, unsigned long *v)
 }
 
 Session::Session()
-    : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535), m_opening(false)
+    : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535), m_mediaOpen(false), m_queries(0), m_events(0),
+      m_lastService(0), m_lastCall(0), m_opening(false)
 {
     memset(&m_open, 0, sizeof(m_open));
 }
@@ -78,7 +79,9 @@ void Session::Init(SessionHost *host, const SessionSettings &settings)
     m_host = host;
     m_settings = settings;
     m_heartbeats = 0;
-    m_opening = false;
+    m_opening = m_mediaOpen = false;
+    m_events = 0;
+    m_calls.clear();
     for (i = 0; i < CHANNEL_COUNT; i++) m_services[i].clear();
 }
 
@@ -119,12 +122,47 @@ void Session::Receive(int channel, const unsigned char *data, size_t size)
 
     while (pos < size && (n = DslrParse(data + pos, size - pos, &m)) != 0) {
         if (m.call != DSLR_RESPONSE) Request(channel, m);
+        else Answer(channel, m);
         pos += n;
     }
     // One stray byte at the end is normal: strings are padded to even sizes
     if (pos == 0 || size - pos > 1)
         m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": " + Number((unsigned long)(size - pos)) +
             " bytes are not a DSLR message");
+}
+
+// Calls to the PC: events of the media control
+void Session::Call(int channel, unsigned long service, unsigned long function, const string &args, const char *what)
+{
+    string out(DSLR_REQUEST_SIZE + args.size(), '\0');
+
+    m_calls[++m_lastCall] = what;
+    DslrBuildRequest(m_lastCall, service, function, (const unsigned char *)args.data(), args.size(),
+        (unsigned char *)&out[0], out.size());
+    m_host->SendReply(channel, out);
+}
+
+void Session::Answer(int channel, const DslrMessage &m)
+{
+    std::map<unsigned long, string>::iterator it = m_calls.find(m.requestHandle);
+    unsigned long result = DSLR_S_FALSE;
+
+    Arg(m, 0, &result);
+    m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": " + (it == m_calls.end() ? string("a call we did not make") :
+        it->second) + " answered: " + Hex(result));
+    if (it != m_calls.end()) m_calls.erase(it);
+}
+
+void Session::MediaEvent(MediaEventKind kind)
+{
+    const char *name = kind == MEDIA_BUFFERED ? "event BUFFERING_STOP" : kind == MEDIA_ENDED ? "event END_OF_MEDIA" :
+        "event RTSP_DISCONNECT";
+
+    if (m_events == 0) {
+        m_host->OnLog(string("avctrl: ") + name + ": the PC has not asked for events");
+        return;
+    }
+    Call(CHANNEL_MEDIA, m_events, 0, Param(0) + Param(kind), name);
 }
 
 void Session::Request(int channel, const DslrMessage &m)
@@ -274,6 +312,7 @@ void Session::PropertyCall(int channel, const DslrMessage &m)
         if (channel == CHANNEL_MEDIA && id == "IsMuted") m_muted = v;
         else if (channel == CHANNEL_MEDIA && id == "Volume") m_volume = v;
         else known = false;
+        if (known) m_host->OnVolume(m_muted ? 0 : m_volume);
         m_host->OnLog(string(SESSION_CHANNEL_NAMES[channel]) + ": set " + id + " = " + Number(v) +
             (known ? "" : " (unknown)"));
         Reply(channel, m, known ? DSLR_S_OK : DSLR_S_FALSE, "");
@@ -285,16 +324,47 @@ void Session::OpenMediaDone(bool ok)
 {
     if (!m_opening) return;
     m_opening = false;
+    m_mediaOpen = ok;
+    m_queries = 0;
+    if (ok) m_host->OnVolume(m_muted ? 0 : m_volume);
     m_host->OnLog(ok ? "avctrl: OpenMedia succeeded" : "avctrl: OpenMedia refused");
     Reply(CHANNEL_MEDIA, m_open, ok ? DSLR_S_OK : E_INVALID_STREAM, "");
 }
 
-// [MS-DMCT] functions. Until there is a player (M6), OpenMedia fails, so that
-// Media Center reports an error instead of waiting for a picture.
+// Speeds are floating-point numbers; the specification says whole numbers
+static long GetRate(unsigned long bits)
+{
+    unsigned int whole = (unsigned int)bits;
+    float rate;
+
+    memcpy(&rate, &whole, 4);
+    if (rate > 1000.0f) return 1000000;
+    if (rate < -1000.0f) return -1000000;
+    return rate == rate ? (long)(rate * 1000.0f) : 1000;
+}
+
+static string PutRate(long thousandths)
+{
+    float rate = (float)thousandths / 1000.0f;
+    unsigned int whole;
+
+    memcpy(&whole, &rate, 4);
+    return Param(whole);
+}
+
+// 8 bytes, in units of 10 ms
+static string Time(unsigned long ms)
+{
+    return Param(0) + Param(ms / 10);
+}
+
+// [MS-DMCT] functions
 void Session::MediaCall(int channel, const DslrMessage &m)
 {
     char url[1024];
-    unsigned long size = 0;
+    unsigned long size = 0, high = 0, low = 0, rate = 0x3F800000, v;
+    string args;
+    long start, wanted, granted = 1000;
 
     switch (m.functionHandle) {
     case 0:     // OpenMedia: URL, surface, timeout
@@ -305,6 +375,7 @@ void Session::MediaCall(int channel, const DslrMessage &m)
         size = (unsigned long)(m.argsSize - 4 - strlen(url));
         m_host->OnLog("avctrl: OpenMedia " + string(url) + " (+" + Number(size) + " bytes)");
         OpenMediaDone(false);               // one that is still waiting
+        m_mediaOpen = false;
         m_open = m;
         m_open.args = NULL;
         m_open.argsSize = 0;
@@ -314,25 +385,50 @@ void Session::MediaCall(int channel, const DslrMessage &m)
     case 1:     // CloseMedia
         m_host->OnLog("avctrl: CloseMedia");
         OpenMediaDone(false);
+        m_mediaOpen = false;
         m_host->OnCloseMedia();
         Reply(channel, m, DSLR_S_OK, "");
         break;
-    case 2:     // Start
+    case 2:     // Start: time in ms (8 bytes, all ones = go on), preroll (8), speed, bandwidth (8)
+        Arg(m, 0, &high);
+        Arg(m, 1, &low);
+        Arg(m, 4, &rate);
+        start = high != 0 || low > 0x7FFFFFFF ? -1 : (long)low;
+        wanted = GetRate(rate);
+        if (m_mediaOpen) granted = m_host->OnStartMedia(start, wanted);
+        m_host->OnLog("avctrl: Start at " + (start < 0 ? string("the same place") : Number(low) + " ms") + ", speed " +
+            (wanted < 0 ? "-" + Number(0 - wanted) : Number(wanted)) + " of 1000" +
+            (granted == wanted ? "" : ", but it gets " + Number(granted)));
+        Reply(channel, m, m_mediaOpen ? DSLR_S_OK : E_INVALID_REQUEST, PutRate(granted));
+        break;
     case 3:     // Pause
-        m_host->OnLog(m.functionHandle == 2 ? "avctrl: Start" : "avctrl: Pause");
-        Reply(channel, m, E_INVALID_REQUEST, "");
+    case 4:     // not in the specification; Stop, as SoftSled2 takes it
+        m_host->OnLog(m.functionHandle == 3 ? "avctrl: Pause" : "avctrl: Stop");
+        if (m_mediaOpen) m_host->OnPauseMedia();
+        Reply(channel, m, m_mediaOpen ? DSLR_S_OK : E_INVALID_REQUEST, "");
         break;
     case 5:     // GetDuration
     case 6:     // GetPosition
-        m_host->OnLog(m.functionHandle == 5 ? "avctrl: GetDuration" : "avctrl: GetPosition");
-        Reply(channel, m, DSLR_S_OK, string(8, '\0'));
+        v = !m_mediaOpen ? 0 : m.functionHandle == 5 ? m_host->MediaDuration() : m_host->MediaPosition();
+        if (m_queries < 6 && ++m_queries != 0)      // it asks all the time
+            m_host->OnLog((m.functionHandle == 5 ? "avctrl: GetDuration = " : "avctrl: GetPosition = ") + Number(v) + " ms");
+        Reply(channel, m, DSLR_S_OK, Time(v));
         break;
-    case 8:     // RegisterMediaEventCallback: returns a cookie
+    case 8:     // RegisterMediaEventCallback: class and service of the PC's event service; returns a cookie
         m_host->OnLog("avctrl: RegisterMediaEventCallback");
+        if (m.argsSize == 32) {
+            m_events = ++m_lastService;
+            args.assign((const char *)m.args, 32);
+            Call(channel, 0, 0, args + Param(m_events), "creating the event service");
+        } else {
+            m_host->OnLog("avctrl: ERROR " + Number((unsigned long)m.argsSize) + " bytes instead of two class IDs");
+        }
         Reply(channel, m, DSLR_S_OK, Param(1));
         break;
     case 9:     // UnRegisterMediaEventCallback
         m_host->OnLog("avctrl: UnRegisterMediaEventCallback");
+        if (m_events != 0) Call(channel, 0, 1, Param(m_events), "deleting the event service");
+        m_events = 0;
         Reply(channel, m, DSLR_S_OK, "");
         break;
     default:

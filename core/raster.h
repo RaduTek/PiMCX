@@ -114,6 +114,7 @@ struct RasterItem
     float srcX, srcY, srcWidth, srcHeight;  // part of the image
     unsigned long color;                    // multiplies the image; not premultiplied
     float alpha;
+    bool hole;                              // makes what is there transparent instead: video lies below the frame
     std::vector<RasterGradient> gradients;
     RasterRect bounds;                      // on the screen
 

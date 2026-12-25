@@ -69,6 +69,11 @@ public:
     void SetThreads(int threads) { m_threads = threads; }   // for drawing, before Start; 0: one per processor
     void Show(bool visible) { m_wanted = visible; }
     bool Visible() const { return m_wanted; }
+    // A video plays on an overlay below the plane: the plane is transparent where
+    // Media Center wants to have it. 0, 0: none any more.
+    void ShowVideo(int width, int height);
+    // area on the screen, source in the video; false: nowhere now
+    bool VideoArea(RECT *area, RECT *source);
     UiPlaneStats TakeStats();                       // sums since the last call
 
 private:
@@ -85,7 +90,7 @@ private:
     Scene *m_scene;
     DrawWorkers m_workers;
     int m_threads;
-    CRITICAL_SECTION m_lock;                // for the next three and m_stats only
+    CRITICAL_SECTION m_lock;                // for the next three, m_stats and the video only
     std::vector<Packet *> m_packets;
     size_t m_waiting;
     bool m_hello;
@@ -102,6 +107,8 @@ private:
     int m_next;
     bool m_first, m_shown;
     volatile bool m_wanted;
+    int m_videoWidth, m_videoHeight;
+    RasterRect m_videoArea, m_videoSource;
     const char *m_error;
 };
 

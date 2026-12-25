@@ -367,6 +367,57 @@ static string Around(float x, float y, float z, float angle)
 }
 
 // Tilted visuals: x goes right, y down, z away from the viewer
+// A video lies below the frame. Media Center draws it when it knows the size.
+static void TestVideo()
+{
+    RasterRect area, source;
+    World w;
+
+    w.Solid(1, RED);
+    w.Send("Xenon::XeDevice", 7, 0, N(5) + N(6) + N(9));        // callback, context, pool
+    w.Send("Xenon::XeDevice", 7, 0, N(5) + N(6) + N(8));
+    w.scene.OnCreate(10, R "Surface");
+    w.Send("VideoPool", 1, 9, N(10));
+    w.scene.OnCreate(11, R "Surface");
+    w.Send("VideoPool", 1, 8, N(11));
+    w.Send("DynamicSurfaceFactory", 2, 0, N(1) + N(0) + N(0) + N(11) + N(8));   // the desktop
+    w.scene.SetVideo(640, 480);
+    CHECK(w.sent.empty());
+    w.Send("DynamicSurfaceFactory", 1, 0, N(2) + N(0) + N(0) + N(10) + N(9));
+    CHECK(w.sent.size() == 1 && w.sent[0] == N(1) + N(0) + N(6) + N(0) + N(0) + N(44) +
+        N(44) + N(1) + N(5) + N(9) + N(640) + N(480) + N(640) + N(480) + N(0) + N(1) + N(0));
+    w.scene.SetVideo(640, 480);
+    CHECK(w.sent.size() == 1);
+    w.scene.SetVideo(0, 0);
+    CHECK(w.sent.size() == 2 && w.sent[1].substr(24) == N(44) + N(1) + N(5) + N(9) + N(0) + N(0) + N(1) + N(1) +
+        N(0) + N(1) + N(0));
+
+    w.Visual(2, 1, 8, 4, 20, 10);
+    w.DrawImage(2, 10, 640, 480);
+    w.Visual(3, 1, 10, 6, 2, 2);                // in front of it
+    w.Solid(3, GREEN);
+    CHECK(w.At(8, 4) == BLACK && w.At(10, 6) == GREEN && !w.scene.VideoArea(&area, &source));
+    w.scene.SetVideo(640, 480);
+    CHECK(w.sent.size() == 3);
+    CHECK(w.At(8, 4) == 0 && w.At(27, 13) == 0 && w.At(28, 13) == RED && w.At(10, 6) == GREEN);
+    CHECK(w.scene.VideoArea(&area, &source) && area == RasterRect(8, 4, 28, 14) && source == RasterRect(0, 0, 640, 480));
+    w.Send("Visual", 20, 2, F(-5) + F(4) + F(0));               // the area is not clipped
+    CHECK(w.At(0, 4) == 0 && w.At(15, 4) == RED && w.scene.VideoArea(&area, &source) && area == RasterRect(-5, 4, 15, 14));
+    w.Send("Visual", 20, 2, F(8) + F(4) + F(0));
+    w.Send("Visual", 6, 2, string("\x80\0\0\0", 4));
+    CHECK(Near(w.At(8, 4), 0x7F7F0000u, 2) && w.At(10, 6) == GREEN);     // half of it is still there
+    w.scene.SetVideo(0, 0);
+    CHECK(Near(w.At(8, 4), 0xFF7F0000u, 2) && !w.scene.VideoArea(&area, &source));
+
+    w.scene.SetVideo(640, 480);
+    w.Send("Visual", 6, 2, string(4, '\xFF'));
+    w.DrawImage(2, 11, 20, 10);                 // the desktop stays black
+    CHECK(w.At(8, 4) == BLACK && !w.scene.VideoArea(&area, &source));
+    w.scene.OnDestroy(9);
+    w.scene.SetVideo(320, 240);                 // nobody to tell
+    CHECK(w.sent.size() == 5);
+}
+
 static void TestSpace()
 {
     World w;
@@ -430,6 +481,7 @@ int main()
 {
     TestTree();
     TestSpace();
+    TestVideo();
     TestWholeImage();
     TestImages();
     TestAnimations();
