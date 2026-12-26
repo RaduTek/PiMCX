@@ -64,7 +64,7 @@ static string Setting(const string &text, const char *name)
     return string();
 }
 
-// The lines of an m1rdp.ini that a new connection does not replace: settings
+// The lines of a pimcx.ini that a new connection does not replace: settings
 // that were added by hand
 static string OtherSettings(const string &text)
 {
@@ -173,13 +173,13 @@ void PairApp::OnExperience(const Experience &e)
 
     OnLog("*** CREDENTIALS received, signature valid: " + e.address + " port " + port + ", user " + e.user +
         ", password of " + Decimal((unsigned long)e.password.size()) + " characters");
-    ReadFileText(m_folder + "\\m1rdp.ini", &old);
-    if (!WriteFileText(m_folder + "\\m1rdp.ini", "Host=" + e.address + "\r\nPort=" + port + "\r\nUser=" + e.user +
+    ReadFileText(m_folder + "\\pimcx.ini", &old);
+    if (!WriteFileText(m_folder + "\\pimcx.ini", "Host=" + e.address + "\r\nPort=" + port + "\r\nUser=" + e.user +
             "\r\nPassword=" + e.password + "\r\n" + OtherSettings(old))) {
-        OnLog("ERROR cannot write m1rdp.ini");
+        OnLog("ERROR cannot write pimcx.ini");
         return;
     }
-    OnLog("    written to " + m_folder + "\\m1rdp.ini");
+    OnLog("    written to " + m_folder + "\\pimcx.ini");
     OnCredentials();
 }
 

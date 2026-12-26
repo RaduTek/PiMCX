@@ -16,6 +16,8 @@ native in the BSP.
 | M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Music as PCM is written (play, pause, seek, end) and tested on the desktop with a simulated server. On the device M4A and MP3 play to the end, with the right time, pause and resume, Skip and the next song of a queue. Fast forward and Rewind work for `.wmv` with Media Center; for the rest the player does it alone (8, 16, 32 times, without sound; Play goes on from there). The original files over HTTP, sound and video, are written (`httprelay`, `graphplayer`, transparent video area in `core/scene`); on the device M4A and MP3 play this way, with seeking and Skip. H.264 MP4 plays too, full screen and in the corner, with seeking, from the library and from an add-in's own server. 4:3 video and Media Center's zoom modes work too. A black window covers the desktop below the video. Video and WMA over RTSP, as converted by the PC, play on the device (H.264, WVC1, WMV3, WMV2, MPEG-4). The PC sends files of the library at twice the speed; videos of an add-in come at normal speed, and play without a pause |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
 
+`m1rdp` and `m2pair` are the test programs from which `app/` (`pimcx.exe`) was made.
+
 Develop on the Pi 3 first; the Pi 1 is the performance target.
 
 ## Left open in M4

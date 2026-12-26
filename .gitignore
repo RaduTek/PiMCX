@@ -2,6 +2,7 @@
 bin/
 obj/
 Debug/
+__pycache__/
 Release/
 *.log
 

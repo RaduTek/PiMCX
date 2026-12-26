@@ -49,11 +49,10 @@ void SoundOut::OnPlaySound(const SoundFormat &format, const std::string &samples
 {
     Voice *v;
 
-    if (m_thread == NULL) return;
+    if (m_thread == NULL || samples.empty()) return;
     v = new Voice;
     v->format = format;
-    // A copy of its own: CE's strings may share their memory between threads
-    v->samples.assign(samples.data(), samples.size());
+    v->samples.assign(samples.data(), samples.data() + samples.size());
     v->out = NULL;
     memset(&v->header, 0, sizeof(v->header));
     EnterCriticalSection(&m_lock);

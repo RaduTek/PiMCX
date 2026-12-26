@@ -1,36 +1,49 @@
-# m1rdp
+# pimcx
 
-A Media Center session through CE's own RDP control (`mstscax.dll`). It showed for M1 that the control can
-hold a session, and is now the test program for the session (M3), the user interface (M4), and the remote and sounds (M5): `core/session`
-answers the control channels and asks for remote rendering, `core/splash` and `core/scene` follow the scene
-data that Media Center then sends, and `platform/ce/uiplane` draws it on the display driver's UI plane.
-
-Keyboard and remote belong to Media Center while its interface is shown (`platform/ce/remoteinput`, `core/remote`):
-no key reaches Windows CE except volume and mute. **Scroll Lock** hides the interface and gives them back. Sounds of the
-user interface are played (`core/sounds`, `platform/ce/soundout`). `platform/shared/mediaplayer` plays music
-that the PC sends as PCM; it describes everything else in the log and refuses it. Media Center then offers the next form.
-`platform/ce/graphplayer` plays the original files, sound and video, with CE's DirectShow filters (`Files=0` turns it off).
+The Media Center Extender: pairs with a Media Center PC and shows its session. `app.h` lists the parts of the program;
+the portable code is in `core/`, the rest of the device code in `platform/ce` and `platform/shared`.
 
 ## Build
-Open `m1rdp.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
+- For quick tests on the host PC: `python tools\build.py`; with `--run` it also replaces and starts the program on the Pi.
+- Or open `pimcx.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
+
+The Debug configuration does not define `DEBUG`: DirectShow's headers then want the debug `strmbase.lib`, which the SDK (made from a
+Release image) does not have.
+
+The two ways use different C++ libraries. In CE's own, which `tools\build.py` and Platform Builder use, the text of a
+`std::string` begins at an odd address, and copies share it without a lock: give no string to an interface that wants aligned
+data (`waveOut` refuses it), and copy with `assign(data, size)` for another thread.
 
 ## Run
-1. Put `m1rdp.exe` in the folder of `m2pair.exe` on the device. `m2pair` writes `m1rdp.ini` and starts it.
-   It replaces `Host`, `Port`, `User` and `Password`; other settings in the file stay.
-   Or fill in `m1rdp.ini.example` by hand. The file holds a password: delete it from the card after testing.
-2. Media Center covers the screen. Move around with the arrow keys, Enter and Backspace. **Ctrl+Alt+Q** ends the
-   session and the program, by force after 10 s. **Scroll Lock** hides and shows the picture; the log window is
-   behind it.
-3. Copy `m1rdp.log` back, and `m1rdp.splash` if there is one.
+1. Make the identity with `PiMCXSetup.exe` on the Media Center PC (`pcsetup/README.md`). Put `pimcx.exe` in the folder with
+   `device.ini`, `device.cer` and `device.key`.
+2. Start it. Without a known PC (`host.ini`) it shows a setup key: type it in Media Center under Settings, Extenders, Add Extender.
+   The PC then sends its credentials, which are kept in `pimcx.ini`, and the session starts. From then on it connects
+   by itself. The PC sends new credentials each time the program starts.
+3. Media Center covers the screen. **Ctrl+Alt+Q** ends the session and the program, by force after 10 s. **Scroll Lock** hides
+   and shows the picture and gives the keyboard back to Windows CE; the log window is behind it.
 
-With `Record=1` in `m1rdp.ini`, `m1rdp.splash` is a recording of the scene data (192 MB at most). After the session a bar
-at the top of the screen says when it is still being saved; leave the drive in until it is gone. It holds everything Media Center showed,
-names and pictures from the library included: keep it private. On the desktop,
-`platform\win32\splashdump` prints what it contains, or draws it into bitmaps.
+| Option | |
+|---|---|
+| `-pair` | Pairs again although a PC is known |
+| `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
+
+A second copy only brings the first to the front (exit code 3).
+
+After a session has ended, the program has to be started again to connect.
+
+`pimcx.ini.example` explains the settings; pairing replaces `Host`, `Port`, `User` and `Password` and keeps the others.
+**The folder holds a private key and a password:** delete them from the card after testing.
+
+With `Record=1`, `pimcx.splash` is a recording of the scene data (192 MB at most). After the session a bar at the top of the
+screen says when it is still being saved; leave the drive in until it is gone. It holds everything Media Center showed, names and
+pictures from the library included: keep it private. `platform\win32\splashdump` prints it or draws it into bitmaps.
 
 ## Reading the log
 | Line | Meaning |
 |---|---|
+| `pair: ...` | Pairing: requests of the PC, `*** PAIRED`, `*** CREDENTIALS received`. Never the setup key |
+| `new credentials, for another attempt` | They came while connecting with the stored ones; used if those fail |
 | `*** OnConnected` | The RDP connection works |
 | `*** ShellIsActive` | Media Center's shell has started |
 | `*** first data on splash` | Media Center accepted `RUI` and starts remote rendering |
@@ -78,5 +91,5 @@ names and pictures from the library included: keep it private. On the desktop,
 | `event ... answered: 0x00000000` | The PC has accepted our word that the sound has started or ended |
 | `UI in total` | In the summary at the end: frame times of the whole session |
 
-`m1rdp.ini.example` explains the settings. The log never contains the password, but it does contain the
+The log never contains the password, but it does contain the
 host address and user name.

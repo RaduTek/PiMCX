@@ -2,8 +2,8 @@
 <VisualStudioProject
 	ProjectType="Visual C++"
 	Version="9.00"
-	Name="m1rdp"
-	ProjectGUID="{B7C1E0A4-52D3-4E0B-9A56-3D1F0C7E21A1}"
+	Name="pimcx"
+	ProjectGUID="{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}"
 	Keyword="Win32Proj"
 	TargetFrameworkVersion="196613"
 	>
@@ -42,7 +42,7 @@
 				ExecutionBucket="7"
 				AdditionalOptions="/QRfpe-"
 				Optimization="0"
-				PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;WINCE;DEBUG;_WINDOWS;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE"
+				PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;WINCE;_WINDOWS;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE"
 				MinimalRebuild="true"
 				RuntimeLibrary="1"
 				UsePrecompiledHeader="0"
@@ -65,11 +65,11 @@
 				Name="VCLinkerTool"
 				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
-				OutputFile="$(OutDir)/m1rdp.exe"
+				OutputFile="$(OutDir)/pimcx.exe"
 				LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)"
 				GenerateDebugInformation="true"
-				ProgramDatabaseFile="$(OutDir)/m1rdp.pdb"
+				ProgramDatabaseFile="$(OutDir)/pimcx.pdb"
 				SubSystem="0"
 				StackReserveSize="262144"
 				StackCommitSize="4096"
@@ -154,11 +154,11 @@
 				Name="VCLinkerTool"
 				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
-				OutputFile="$(OutDir)/m1rdp.exe"
+				OutputFile="$(OutDir)/pimcx.exe"
 				LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)"
 				GenerateDebugInformation="true"
-				ProgramDatabaseFile="$(OutDir)/m1rdp.pdb"
+				ProgramDatabaseFile="$(OutDir)/pimcx.pdb"
 				SubSystem="0"
 				StackReserveSize="262144"
 				StackCommitSize="4096"
@@ -200,107 +200,179 @@
 	</References>
 	<Files>
 		<File
-			RelativePath=".\m1rdp.cpp"
+			RelativePath=".\pimcx.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\dslr.cpp"
+			RelativePath=".\app.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\dslr.h"
+			RelativePath=".\appinput.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\session.cpp"
+			RelativePath=".\applog.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\session.h"
+			RelativePath=".\mcsession.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\splash.cpp"
+			RelativePath=".\pairthread.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\splash.h"
+			RelativePath=".\playback.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\scene.cpp"
+			RelativePath=".\rdpcontrol.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\scene.h"
+			RelativePath=".\settings.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\raster.cpp"
+			RelativePath="..\platform\shared\pairapp.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\raster.h"
+			RelativePath="..\platform\shared\pairapp.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\sounds.cpp"
+			RelativePath="..\platform\shared\pairserver.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\sounds.h"
+			RelativePath="..\platform\shared\pairserver.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\remote.cpp"
+			RelativePath="..\core\pairing.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\remote.h"
+			RelativePath="..\core\pairing.h"
 			>
 		</File>
 		<File
-			RelativePath="..\soundout.cpp"
+			RelativePath="..\core\upnp.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\soundout.h"
+			RelativePath="..\core\upnp.h"
 			>
 		</File>
 		<File
-			RelativePath="..\remoteinput.cpp"
+			RelativePath="..\core\crypto.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\remoteinput.h"
+			RelativePath="..\core\crypto.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\audiosink.h"
+			RelativePath="..\core\dslr.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\rtsp.cpp"
+			RelativePath="..\core\dslr.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\rtsp.h"
+			RelativePath="..\core\session.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediaplayer.cpp"
+			RelativePath="..\core\session.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\rtspsession.cpp"
+			RelativePath="..\core\splash.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediafeed.cpp"
+			RelativePath="..\core\splash.h"
 			>
 		</File>
 		<File
-			RelativePath="..\feedsource.cpp"
+			RelativePath="..\core\scene.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\scene.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\raster.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\raster.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\sounds.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\sounds.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\remote.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\remote.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\soundout.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\soundout.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\remoteinput.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\remoteinput.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\audiosink.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\rtsp.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\rtsp.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\mediaplayer.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\rtspsession.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\mediafeed.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\feedsource.cpp"
 			>
 			<FileConfiguration
 				Name="Debug|RaspiCE_Pi2 (ARMv4I)"
@@ -320,7 +392,7 @@
 			</FileConfiguration>
 		</File>
 		<File
-			RelativePath="..\yuvrender.cpp"
+			RelativePath="..\platform\ce\yuvrender.cpp"
 			>
 			<FileConfiguration
 				Name="Debug|RaspiCE_Pi2 (ARMv4I)"
@@ -340,83 +412,83 @@
 			</FileConfiguration>
 		</File>
 		<File
-			RelativePath="..\..\..\core\wmrtp.cpp"
+			RelativePath="..\core\wmrtp.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\waveout.cpp"
+			RelativePath="..\platform\shared\waveout.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\qosport.cpp"
+			RelativePath="..\platform\shared\qosport.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\qosport.h"
+			RelativePath="..\platform\shared\qosport.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\httprelay.cpp"
+			RelativePath="..\platform\shared\httprelay.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\httprelay.h"
+			RelativePath="..\platform\shared\httprelay.h"
 			>
 		</File>
 		<File
-			RelativePath="..\graphplayer.cpp"
+			RelativePath="..\platform\ce\graphplayer.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\graphplayer.h"
+			RelativePath="..\platform\ce\graphplayer.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\rtp.cpp"
+			RelativePath="..\core\rtp.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediaplayer.h"
+			RelativePath="..\platform\shared\mediaplayer.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\rtspsession.h"
+			RelativePath="..\platform\shared\rtspsession.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\mediafeed.h"
+			RelativePath="..\platform\shared\mediafeed.h"
 			>
 		</File>
 		<File
-			RelativePath="..\feedsource.h"
+			RelativePath="..\platform\ce\feedsource.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\wmrtp.h"
+			RelativePath="..\core\wmrtp.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\shared\waveout.h"
+			RelativePath="..\platform\shared\waveout.h"
 			>
 		</File>
 		<File
-			RelativePath="..\..\..\core\rtp.h"
+			RelativePath="..\core\rtp.h"
 			>
 		</File>
 		<File
-			RelativePath="..\filewriter.cpp"
+			RelativePath="..\platform\ce\filewriter.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\filewriter.h"
+			RelativePath="..\platform\ce\filewriter.h"
 			>
 		</File>
 		<File
-			RelativePath="..\uiplane.cpp"
+			RelativePath="..\platform\ce\uiplane.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\uiplane.h"
+			RelativePath="..\platform\ce\uiplane.h"
 			>
 		</File>
 	</Files>

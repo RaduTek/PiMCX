@@ -15,7 +15,8 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - `core/`: portable code: discovery, pairing, RDP, virtual channels, RTSP/RTP, depacketizing, UI
   scene. No CE-only or Pi-only calls; everything it needs from the system goes through a small
   interface that `platform/` implements.
-- `platform/ce/`: the device application: DirectShow graph, `vcmmal` decode, `vc4disp` video overlay and ARGB UI plane,
+- `app/`: the device application `pimcx.exe`: pairing, session, playback, input (`app/README.md`).
+- `platform/ce/`: device code it uses: DirectShow graph, `vcmmal` decode, `vc4disp` video overlay and ARGB UI plane,
   waveOut, remote and keyboard input.
 - `platform/shared/`: Winsock code that is the same on the device and the desktop.
 - `platform/win32/`: desktop test harness for `core/`, run on the host PC against a real Media Center
@@ -33,9 +34,9 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - Desktop: Visual Studio 2019 on the host PC. `tests\run.bat` builds and runs the tests.
 - `core/` must compile with both. So no C99 in `.c` files (declarations at the start of a block) and
   no C++11 (`auto`, lambdas, `nullptr`, range `for`, `<stdint.h>`).
-- The coding agent can build and run the desktop side on the host. It can compile-check device code
-  there with the CE 7 compiler (`Z:\sdk\bin\i386\arm`), but the user builds the device projects, runs
-  them and reports results.
+- The coding agent can build and run the desktop side on the host, and builds and tries the device application with
+  `python tools\build.py --run` (CE 7 compiler from `Z:`, SDK export from the RaspiCE OS design, CEonPi's bench tools).
+  Traps of its C++ library: `app/README.md`. It cannot replace a test by the user.
 
 ## Rules
 - Never commit private keys, certificates with keys, credentials, or raw captures (they can contain

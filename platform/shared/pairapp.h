@@ -7,7 +7,7 @@
 // Windows CE and the desktop.
 //
 // Files in the folder: device.ini, device.cer and device.key from
-// tools\make-certs.ps1; host.ini (the paired PC) and m1rdp.ini (the
+// tools\make-certs.ps1; host.ini (the paired PC) and pimcx.ini (the
 // credentials) are written here.
 //
 #ifndef PIMCX_PAIRAPP_H
@@ -34,7 +34,7 @@ public:
     // For the user interface
     virtual void OnLog(const std::string &text) = 0;
     virtual void OnSetupKey(const std::string &key) = 0;    // "" = none needed any more
-    virtual void OnCredentials() {}                         // m1rdp.ini has been written
+    virtual void OnCredentials() {}                         // pimcx.ini has been written
 
     // PairingHost
     virtual bool RandomBytes(unsigned char *out, size_t size);

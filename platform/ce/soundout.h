@@ -28,7 +28,9 @@ public:
     DWORD SlowestOpenMs() const { return m_slowest; }
 
 private:
-    struct Voice { SoundFormat format; std::string samples; HWAVEOUT out; WAVEHDR header; };
+    // Not a string: waveOut wants the samples at an even address, and the strings of CE's own
+    // C++ library begin at an odd one
+    struct Voice { SoundFormat format; std::vector<char> samples; HWAVEOUT out; WAVEHDR header; };
 
     static DWORD WINAPI ThreadProc(LPVOID param);
     void Run();

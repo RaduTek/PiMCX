@@ -22,7 +22,7 @@ Extender. If the PC has several network adapters, choose one with `-addr`. Allow
 |---|---|
 | `GET ...`, `POST ...` | A request from the PC and the result. None at all: the PC does not find or reach us |
 | `*** PAIRED` | Trust is established; stored in `host.ini` |
-| `*** CREDENTIALS received` | M2 works; address, user and password are in `m1rdp.ini`, ready for `m1rdp` |
+| `*** CREDENTIALS received` | M2 works; address, user and password are in `pimcx.ini`, ready for `pimcx` |
 | `*** pairing FAILED` | With the reason; a new setup key follows |
 
 Later runs only wait for new credentials; `-pair` pairs again.

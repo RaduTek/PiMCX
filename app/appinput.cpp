@@ -1,0 +1,282 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//
+// appinput.cpp - remote, keyboard and focus, see app.h
+//
+// core/remote and platform/ce/remoteinput translate the remote's buttons; from here they go
+// to the PC through the RDP control, or to the player.
+//
+#define _CRT_SECURE_NO_DEPRECATE
+#include "app.h"
+#include <stdio.h>
+#include <vector>
+#include "../core/remote.h"
+#include "../platform/ce/remoteinput.h"
+
+#define FOCUS_MS            500
+#define PRESS_RETRY_MS      20
+#define PRESS_GIVE_UP_MS    1000            // a later answer would only surprise
+#define WIND_SHOW_MS        2500            // Media Center hides the position after some seconds
+#define KEYS_MS             20
+#define EXIT_MS             10000           // then the exit keys end the process
+
+static RemoteInput s_remote;
+static HANDLE s_hKeys, s_hKeysEnd;
+static volatile BOOL s_fExitKeys;
+
+//------------------------------------------------------------------------------
+// Remote
+
+// Presses the button's keys together through the control
+static HRESULT PressButton(const RemoteButton *button)
+{
+    VARIANT_BOOL up[REMOTE_MAX_KEYS * 2];
+    LONG codes[REMOTE_MAX_KEYS * 2];
+    int count = 0, i;
+
+    while (count < REMOTE_MAX_KEYS && button->codes[count] != 0) count++;
+    for (i = 0; i < count * 2; i++) {
+        codes[i] = button->codes[i < count ? i : count * 2 - 1 - i];
+        up[i] = i < count ? VARIANT_FALSE : VARIANT_TRUE;
+    }
+    return RdpSendKeys(count * 2, up, codes);
+}
+
+typedef struct {
+    const RemoteButton *button;
+    DWORD tick;
+    int tries;
+} PRESS;
+
+static std::vector<PRESS> s_presses;        // in this order
+
+// SendKeys fails now and then with E_FAIL, before it has sent anything: the
+// control still has input of its own to send. Then it is tried again.
+void InputSendPresses(void)
+{
+    HRESULT hr;
+    DWORD waited;
+
+    while (!s_presses.empty()) {
+        PRESS &p = s_presses.front();
+        p.tries++;
+        hr = SessionIsConnected() ? PressButton(p.button) : E_ABORT;
+        waited = GetTickCount() - p.tick;
+        if (hr == E_FAIL && waited < PRESS_GIVE_UP_MS) {
+            SetTimer(g_hMain, TIMER_PRESS, PRESS_RETRY_MS, NULL);
+            return;
+        }
+        if (FAILED(hr)) Log("ERROR remote: %s: SendKeys hr=0x%08lX after %d tries", p.button->name, hr, p.tries);
+        else if (p.tries > 1) Log("remote: %s, after %d tries in %lu ms", p.button->name, p.tries, waited);
+        else Log("remote: %s", p.button->name);
+        s_presses.erase(s_presses.begin());
+    }
+    KillTimer(g_hMain, TIMER_PRESS);
+}
+
+static void QueuePress(const RemoteButton *button)
+{
+    PRESS p;
+
+    p.button = button;
+    p.tick = GetTickCount();
+    p.tries = 0;
+    s_presses.push_back(p);
+    if (s_presses.size() == 1) InputSendPresses();       // otherwise the timer is running
+}
+
+// Where the PC lists no other speeds, as for music, Media Center drops the request
+// before it gets to us (docs/protocol.md). There the player winds alone and Media
+// Center only sees the position. Play then goes on from there. Media Center gets Fast
+// forward and Rewind all the same: it shows the position then, but only for a while.
+static const RemoteButton *s_windButton;
+
+static BOOL WindMedia(const RemoteButton *button)
+{
+    int direction;
+
+    switch (button->command) {
+    case 0x14: direction = 1; break;        // Fast forward
+    case 0x15: direction = -1; break;       // Rewind
+    case 0x16:                              // Play
+    case 0x6E: direction = 0; break;        // Play/Pause
+    default: return FALSE;
+    }
+    if (!PlaybackWind(direction)) return FALSE;
+    Log("remote: %s, for the player", button->name);
+    KillTimer(g_hMain, TIMER_WIND);
+    if (direction != 0) {
+        s_windButton = button;
+        QueuePress(button);
+        if (PlaybackIsFile()) SetTimer(g_hMain, TIMER_WIND, WIND_SHOW_MS, NULL);
+    }
+    return TRUE;
+}
+
+void InputWindTimer(void)
+{
+    if (SessionIsConnected() && PlaybackWindingVideo()) QueuePress(s_windButton);
+    else KillTimer(g_hMain, TIMER_WIND);
+}
+
+void InputRemote(WPARAM what, LPARAM value)
+{
+    switch (what) {
+    case REMOTE_BUTTON:
+        if (SessionIsConnected() && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
+        break;
+    case REMOTE_UNKNOWN:
+        Log("remote: button 0x%02lX is not known", (DWORD)value);
+        break;
+    case REMOTE_NO_HOOK:
+        Log("ERROR remote: no keyboard hook (%lu), CE can take keys", (DWORD)value);
+        break;
+    case REMOTE_NO_RECEIVER:
+        Log("remote: no infrared receiver (%lu)", (DWORD)value);
+        break;
+    case REMOTE_READY:
+        Log("remote: %s ready", value == 0 ? "keyboard hook" : "infrared receiver");
+        break;
+    }
+}
+
+//------------------------------------------------------------------------------
+// Keyboard and focus
+
+// How long keys take: from the press, seen by KeysThread, to the next scene
+// data. That data can have another reason, so this is a lower limit.
+static volatile LONG s_keyTick;             // of the oldest key without an answer, or 0
+static volatile LONG s_fPinged;
+static DWORD s_keys, s_keySum, s_keyWorst, s_heldWorst;
+
+void InputKeyAnswered(void)
+{
+    DWORD tick = (DWORD)InterlockedExchange((LONG *)&s_keyTick, 0), ms;
+
+    if (tick == 0) return;
+    ms = GetTickCount() - tick;
+    if ((LONG)ms < 0) ms = 0;               // the tick is made odd, never 0
+    s_keys++;
+    s_keySum += ms;
+    if (ms > s_keyWorst) s_keyWorst = ms;
+}
+
+void InputLogKeys(void)
+{
+    if (s_keys != 0) Log("keys: %lu answered, after %lu ms on average, %lu ms at most", s_keys, s_keySum / s_keys, s_keyWorst);
+    if (s_keyTick != 0) Log("keys: one waiting for %lu ms", GetTickCount() - (DWORD)s_keyTick);
+    if (s_heldWorst >= 100) Log("main thread: held up for %lu ms at most", s_heldWorst);
+    s_keys = s_keySum = s_keyWorst = s_heldWorst = 0;
+}
+
+void InputPing(DWORD tick)
+{
+    if (GetTickCount() - tick > s_heldWorst) s_heldWorst = GetTickCount() - tick;
+    InterlockedExchange((LONG *)&s_fPinged, 0);
+}
+
+static const char *Describe(HWND h, char *text)
+{
+    WCHAR name[40];
+
+    name[0] = 0;
+    if (h != NULL) GetClassName(h, name, 40);
+    name[39] = 0;
+    sprintf(text, "%p %ls", h, h == NULL ? L"none" : name);
+    return text;
+}
+
+static HWND s_hControlFocus;        // the control's input window
+
+// The keyboard belongs to the RDP control. When this or another window gets it
+// instead, give it back.
+void InputCheckFocus(HWND hView)
+{
+    static HWND s_hLastFocus, s_hLastFront;
+    static BOOL s_fKnown;
+    HWND focus = GetFocus(), front = GetForegroundWindow();
+    WCHAR name[40];
+    char a[80], b[80];
+
+    if (!s_fKnown || focus != s_hLastFocus || front != s_hLastFront) {
+        Log("focus: %s; foreground: %s; main window %p", Describe(focus, a), Describe(front, b), g_hMain);
+        s_fKnown = TRUE;
+        s_hLastFocus = focus;
+        s_hLastFront = front;
+    }
+    if (focus != NULL && hView != NULL && IsChild(hView, focus)) {
+        if (focus != s_hControlFocus && GetClassName(focus, name, 40) != 0 && wcscmp(name, L"IHWindowClass") == 0)
+            s_hControlFocus = focus;
+        if (front == g_hMain) return;
+    }
+    if (!SessionIsConnected() || s_hControlFocus == NULL || !IsWindow(s_hControlFocus)) return;
+    if (front != g_hMain) {
+        if (!Exclusive()) return;
+        Log("focus: taking the foreground back");
+        SetForegroundWindow(g_hMain);
+    } else {
+        Log("focus: back to the RDP control");
+    }
+    SetFocus(s_hControlFocus);
+}
+
+static BOOL Pressed(int key)
+{
+    return s_remote.Down(key);
+}
+
+// Asks the keyboard itself, so that this works whatever the other threads and
+// the focus do
+static DWORD WINAPI KeysThread(LPVOID)
+{
+    static const int KEYS[] = { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_BACK };
+    BOOL fScroll = FALSE, fNow, fKey = FALSE;
+    int i;
+
+    while (!s_fExitKeys && (!Pressed(VK_CONTROL) || !Pressed(VK_MENU) || !Pressed('Q'))) {
+        fNow = Pressed(VK_SCROLL);
+        if (fNow && !fScroll) g_plane.Show(!g_plane.Visible());
+        fScroll = fNow;
+        s_remote.Capture(Exclusive() ? s_hControlFocus : NULL);
+        fNow = FALSE;
+        for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++) if (Pressed(KEYS[i])) fNow = TRUE;
+        if (fNow && !fKey && s_keyTick == 0) InterlockedExchange((LONG *)&s_keyTick, (LONG)(GetTickCount() | 1));
+        fKey = fNow;
+        if (InterlockedExchange((LONG *)&s_fPinged, 1) == 0 &&
+            !PostMessage(g_hMain, WM_APP_PING, 0, (LPARAM)GetTickCount())) InterlockedExchange((LONG *)&s_fPinged, 0);
+        if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
+    }
+    s_remote.Capture(NULL);
+    g_plane.Show(false);
+    PostMessage(g_hMain, WM_CLOSE, 0, 0);
+    for (i = 0; i < EXIT_MS / KEYS_MS; i++) if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
+    // Nobody reacts
+    LogWaitWritten(2000);
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+
+void InputExit(void) { s_fExitKeys = TRUE; }
+
+void InputStart(void)
+{
+    s_hKeysEnd = CreateEvent(NULL, TRUE, FALSE, NULL);
+    s_hKeys = CreateThread(NULL, 0, KeysThread, NULL, 0, NULL);
+    if (s_hKeys != NULL) SetThreadPriority(s_hKeys, THREAD_PRIORITY_ABOVE_NORMAL);
+    SetTimer(g_hMain, TIMER_FOCUS, FOCUS_MS, NULL);
+    if (!RegisterHotKey(g_hMain, 1, MOD_CONTROL | MOD_ALT, 'Q')) Log("no hot key (%lu)", GetLastError());
+}
+
+void InputStop(void)
+{
+    SetEvent(s_hKeysEnd);
+    if (s_hKeys != NULL) {
+        WaitForSingleObject(s_hKeys, INFINITE);
+        CloseHandle(s_hKeys);
+    }
+    CloseHandle(s_hKeysEnd);
+}
+
+void InputStartRemote(void) { s_remote.Start(g_hMain, WM_APP_REMOTE); }
+void InputStopRemote(void) { s_remote.Stop(); }

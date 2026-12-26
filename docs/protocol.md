@@ -1,7 +1,7 @@
 # Protocol facts
 
 Observed with SoftSled2 against a Windows 7 Media Center PC (M0, 2026-12-24), and with
-`platform/ce/m1rdp` where it says so.
+`m1rdp`, the test program before `app/`, where it says so.
 
 ## Connections
 | Purpose | Where |
@@ -119,6 +119,8 @@ UPnP descriptions and then calls two SOAP services. Checked against the M0 captu
 - **Credentials (MS-RXAD):** AcquireNonce, then Advertise, about 13 s after Confirm and again whenever
   the extender reappears. It carries `xsp://<PC>:3390/`, the user name and a password encrypted to the
   device certificate (RSA-OAEP, SHA-1).
+- In the first session after pairing, Media Center can draw its start page long before it reacts: once `ShellIsActive` came 121 s
+  after connecting instead of 2 to 3 s. Until then there were no heartbeats, and buttons sent to it (without errors) had no effect.
 - Advertise is signed with the PC's certificate: RSA-PSS (SHA-1, 20-byte salt) over the action name
   followed by all argument values except Signature and HostCertificate, unescaped, in UTF-8.
 - The device certificate names the device's UUID as a `URI:uuid:...` alternative name and has the key
