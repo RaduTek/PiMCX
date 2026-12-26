@@ -48,13 +48,21 @@ public:
 
     int Streams() const { return m_count; }
     const SdpStream &Format(int i) const { return m_session.Description().streams[i]; }
+    bool Speeds() const { return m_session.Description().speeds; }
     unsigned long DurationMs() const { return (unsigned long)(m_session.Description().seconds * 1000); }
 
     // Drops everything and asks the PC for this place. Returns at once. No Read before.
-    void Seek(unsigned long ms);
+    // rate: speed in thousandths, negative = back. With another than 1000 there are only key
+    // frames and no sound, and the times of the frames count from there by the clock.
+    void Seek(unsigned long ms, long rate = 1000);
+    // The same for a medium that the PC does not play at other speeds: asks for one place
+    // after the other and takes a key frame from each. It has no end; the reader has to
+    // know when the place is beyond the medium.
+    void Wind(unsigned long ms, long rate);
     // Where the PC really starts; false: not known yet
     bool Faster() const { return m_faster; }    // the PC sends faster than it plays; with StartMs
     bool StartMs(unsigned long *ms);
+    long Rate() const { return m_rate; }    // what the PC has agreed to; with StartMs
     // Any thread, one for each stream
     Result Read(int stream, FeedFrame *frame, DWORD waitMs);
 
@@ -82,8 +90,13 @@ private:
 
     static DWORD WINAPI ThreadProc(LPVOID param);
     void Run();
-    void DoPlay(unsigned long ms, bool goOn);
+    void Want(unsigned long ms, long rate, bool stills);
+    void DoPlay(unsigned long ms, long rate, bool goOn);
+    void StartStills(unsigned long ms, long rate);
+    void NextStill();
+    void End();
     void Take(int i);
+    void Put(Queue *q, WmFrame *frame, unsigned long ms);
     void Hold();
     void Fail(const char *why);
     void Log(const char *format, ...);
@@ -95,8 +108,9 @@ private:
     Queue m_queues[RtspSession::MAX_STREAMS];
     int m_count;
     HANDLE m_thread;
-    CRITICAL_SECTION m_lock;                // for the queues and the next six
-    bool m_wantPlay, m_startKnown;
+    CRITICAL_SECTION m_lock;                // for the queues and the next eight
+    bool m_wantPlay, m_startKnown, m_wantStills;
+    long m_wantRate;
     unsigned long m_wantMs, m_startMs, m_readMs;
     size_t m_bytes;                         // in the queues
     volatile bool m_end, m_failed;
@@ -105,6 +119,11 @@ private:
     bool m_playing, m_holding, m_first;
     unsigned long m_baseMs, m_holds, m_holdMs;
     volatile bool m_faster;
+    volatile long m_rate;
+    DWORD m_playSince;
+    bool m_stills, m_asked;                 // Wind; a key frame is on its way
+    DWORD m_askedSince, m_nextStill, m_stillTook;
+    unsigned long m_stillDue, m_stillCount;
 };
 
 #endif

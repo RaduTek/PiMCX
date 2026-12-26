@@ -210,6 +210,21 @@ static void MediaType(const string &config, SdpStream *s)
     if (size > 40 && size <= block.size() - header) s->codecData = block.substr(header + 40, size - 40);
 }
 
+// "-20,-10,-1/2,1/2,2;...": is there one forward and one back? Media Center asks the
+// same before it passes on Fast forward and Rewind.
+static bool BothWays(const char *p)
+{
+    bool forward = false, back = false;
+
+    for (;; p++) {
+        int speed = atoi(p);
+        if (speed < 0 || *p == '-') back = true;
+        else if (speed > 0) forward = true;
+        while (*p != 0 && *p != ',' && *p != ';') p++;
+        if (*p != ',') return forward && back;
+    }
+}
+
 bool SdpParse(const string &text, SdpDescription *d)
 {
     SdpStream *s = NULL;
@@ -220,6 +235,7 @@ bool SdpParse(const string &text, SdpDescription *d)
     double from, to;
 
     d->seconds = 0;
+    d->speeds = false;
     d->streams.clear();
     if (!Starts(text, "v=0")) return false;
     for (pos = 0; pos < text.size(); pos = next) {
@@ -229,6 +245,8 @@ bool SdpParse(const string &text, SdpDescription *d)
         if (next < text.size()) next++;
         while (!line.empty() && (line[line.size() - 1] == '\r' || line[line.size() - 1] == '\n')) line.erase(line.size() - 1);
 
+        if (Starts(line, "a=contentFeatures.dlna.org:") && (i = line.find("DLNA.ORG_PS=")) != string::npos)
+            d->speeds = BothWays(line.c_str() + i + 12);
         if (Starts(line, "m=")) {
             d->streams.push_back(SdpStream());
             s = &d->streams.back();

@@ -163,6 +163,12 @@ From the M0 capture:
   lists `com.microsoft.wm.fastcache`, which allows a client to ask for more with `Speed` in PLAY (MS-RTSP 2.2.6.10.2).
   Asked for 2.0, it answered `2` for files of the library and sent that fast, but `1` for two videos of an add-in, which the PC
   itself gets over HTTP. Their video was up to 2.7 s behind.
+- **Other speeds**, from a capture of a Linksys DMA2200 with the WVC1 `.wmv` at 5 times the speed, forward and back: PAUSE, then
+  PLAY with `Range: npt=<from>-` and `Scale: 5.000` or `-5.000`. The reply has the `Scale` that the PC grants. No sound comes, only the video's key frames,
+  each when it is due by the clock, 0.2 s ahead. RTP time counts by the clock: place in the medium = start + time since the start * scale
+  (checked with four frames; their packets also name the place itself). For normal speed it sends PAUSE and PLAY with
+  `Scale: 1.000`. Media Center's own speeds for videos on an extender are 5, 7 and 10 (`ehshell.dll`); 7 is not in the PC's list, and its
+  answer to it is not known.
 - PCM is plain RFC 3551: big-endian samples
   directly after the RTP header, in packets of about 1370 bytes. It came at 100 % of real time, without losses.
 - The packet number in ANNOUNCE is the one after the last packet.
@@ -214,12 +220,15 @@ connection (`01 00 00 01`). The LLTD part, 0.3 s, needs a responder: CE has one 
 - MP4 over RTSP: the H.264 is probably the original stream in other packets. For two files the size of the original gives
   2177 and 921 kbit/s for everything, and the description 2044 and 790 for the video; the rest fits the original sound.
   The sound is converted to WMA.
-- Music: Media Center never asks for another speed. After Fast forward or Rewind its symbol only flashes, and there is no
-  call at all. In `ehReplay.dll` 6.1.7601, the class that plays files on an extender passes a speed on only if the PC's own
-  streaming session lists speeds, at least one forward and one back; otherwise it drops the request silently. That is
-  probably the list that the description shows as `DLNA.ORG_PS`, which is missing for MP3 and PCM. It comes from
-  the PC, not from the extender. (Version 6.3.9600 of Windows 8.1 never fills the list, so no file has other speeds there.)
-- Converted items have `DLNA.ORG_PS` missing and `a=type:notstridable`: no trick play speeds. MP3 has none either.
+- **Which items have other speeds (Fast forward, Rewind).** Media Center asks for them only if the PC's streaming session lists
+  speeds, at least one forward and one back; otherwise `ehReplay.dll` 6.1.7601 drops the request silently (for music the symbol
+  only flashes, and there is no call). The description probably shows the same list as `DLNA.ORG_PS`. The PC has never asked us for
+  `WmvTrickModesSupported` of [MS-DSPA].
+- The WVC1 `.wmv` in its original form has `DLNA.ORG_PS` from -20 to 20. MP3 and converted items have none, but
+  `a=type:notstridable`. Windows 10's `winmde.dll` explains it: only video over RTSP in its original form gets the list, less the
+  speeds that the PC's reader of the file cannot do with key frames only. Sound, all converted forms and original files over
+  HTTP get none. A Linksys DMA2200 on the same PC confirms it: it winds the `.wmv`; with the other videos and the music that were tried, the buttons do nothing.
+  (Version 6.3.9600 of `ehReplay.dll`, Windows 8.1, never fills the list.)
 - Recorded TV: the URL ends with `&WMDRMND=0`; the length is open (`npt=0-`). The description lists every format that could
   come: MPEG-2 video (`vnd.ms.wm-MPV/90000`) or H264 (`x-wmf-pf`), and MPEG audio layer 1 or 2, AC-3 or PCM. The payload
   type of the RTP packets tells which one it is. It also has `a=key-mgmt:wmdrm`; whether the data is encrypted is

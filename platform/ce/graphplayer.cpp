@@ -23,6 +23,7 @@ using std::string;
 #define MAX_FILL_MS     10000               // twice as much each time it runs out, up to this
 #define LOW_MS          150                 // it has run out
 #define FILL_LIMIT_MS   20000               // then it starts with what there is
+#define WIND_LEAD_MS    300                 // RTSP, other speeds: the PC sends 0.2 s ahead
 #define UNITS           10000               // per ms in DirectShow's times
 
 template <class T> static void Drop(T **p)
@@ -34,9 +35,9 @@ template <class T> static void Drop(T **p)
 GraphPlayer::GraphPlayer()
     : m_host(NULL), m_thread(NULL), m_wantStart(false), m_wantPause(false), m_wantWind(false), m_windDirection(0),
       m_startMs(-1), m_startRate(1000), m_rtsp(false), m_opening(false), m_end(false), m_volume(65535), m_duration(0), m_position(0),
-      m_state(STATE_FAILED), m_winding(false), m_graph(NULL), m_control(NULL), m_event(NULL), m_seeking(NULL),
+      m_state(STATE_FAILED), m_winding(false), m_picture(false), m_speeds(false), m_graph(NULL), m_control(NULL), m_event(NULL), m_seeking(NULL),
       m_audio(NULL), m_video(NULL), m_window(NULL), m_width(0), m_height(0), m_codedWidth(0), m_starting(false),
-      m_quiet(false), m_filling(false), m_fillMs(FILL_MS), m_baseMs(0), m_fills(0)
+      m_quiet(false), m_filling(false), m_fillMs(FILL_MS), m_baseMs(0), m_fills(0), m_rate(1000), m_feedRate(1000), m_systemClock(false)
 {
     InitializeCriticalSection(&m_lock);
     m_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -55,7 +56,7 @@ bool GraphPlayer::Open(const string &url, GraphPlayerHost *host)
     m_url.assign(url.data(), url.size());
     m_rtsp = url.compare(0, 5, "rtsp:") == 0;
     m_host = host;
-    m_end = m_wantStart = m_wantPause = m_wantWind = m_winding = false;
+    m_end = m_wantStart = m_wantPause = m_wantWind = m_winding = m_picture = m_speeds = false;
     m_opening = true;
     m_early.clear();
     m_state = STATE_READY;
@@ -109,7 +110,7 @@ bool GraphPlayer::Wind(int direction)
     bool ok;
 
     EnterCriticalSection(&m_lock);
-    if (m_wantPause) ok = false;
+    if (m_wantPause || m_speeds) ok = false;
     else if (direction == 0) ok = m_winding || m_wantWind;
     else ok = state == STATE_PLAYING || state == STATE_SCANNING;
     if (ok) {
@@ -275,7 +276,8 @@ bool GraphPlayer::Finish()
     int i;
 
     m_volumeSet = 0xFFFFFFFF;
-    m_starting = m_quiet = m_filling = false;
+    m_starting = m_quiet = m_filling = m_systemClock = false;
+    m_feedRate = 1000;
     m_width = m_height = m_codedWidth = 0;
     m_baseMs = 0xFFFFFFFF;                  // RTSP: known when the PC has answered
     SetRectEmpty(&m_area);
@@ -306,6 +308,7 @@ bool GraphPlayer::Finish()
     m_codedWidth = m_width;
     if (m_rtsp) {
         m_duration = m_feed.DurationMs();
+        m_speeds = m_feed.Speeds();
         for (i = 0; i < m_feed.Streams(); i++) {
             const SdpStream &s = m_feed.Format(i);
             if (s.aspectX == s.aspectY || m_width != s.width) continue;     // or the decoder knows it
@@ -318,6 +321,7 @@ bool GraphPlayer::Finish()
     }
     Log("*** %lu ms (0x%08lX), %s %ldx%ld", (unsigned long)m_duration, hr, HasVideo() ? "video" : "no video",
         m_width, m_height);
+    m_picture = HasVideo();
     if (HasVideo()) ShowWindow();
     // Let it fill its buffers while Media Center prepares Start
     if (m_rtsp) m_feed.Seek(0);
@@ -563,18 +567,21 @@ void GraphPlayer::Play()
         Events();
         if (m_rtsp) Fill();
         if (m_state == STATE_FAILED) continue;
-        if (m_starting && !m_filling && m_state == STATE_PLAYING) {
+        if (m_starting && !m_filling && (m_state == STATE_PLAYING || Winds())) {
             hr = m_control->GetState(0, &state);
             if (hr == S_OK && state == State_Running) {
                 m_starting = false;
                 Log("running after %lu ms", GetTickCount() - m_startSince);
                 if (!m_quiet) m_host->OnPlayerEvent(PLAYER_BUFFERED);
+            } else if (GetTickCount() - m_startSince > RUN_MS && m_winding) {
+                m_starting = false;
+                Log("no pictures for winding");
             } else if (GetTickCount() - m_startSince > RUN_MS) {
                 Fail("the graph does not run", hr);
                 continue;
             }
         }
-        if (m_state == STATE_SCANNING) Scan();
+        if (m_state == STATE_SCANNING && (m_winding || !Winds())) Scan();       // otherwise Fill has the position
         else if (m_state == STATE_PLAYING && !m_starting && !m_rtsp && SUCCEEDED(m_seeking->GetCurrentPosition(&at)))
             m_position = (unsigned long)(at / UNITS);
         if (m_duration == 0 && !m_rtsp && SUCCEEDED(m_seeking->GetDuration(&at))) m_duration = (unsigned long)(at / UNITS);
@@ -596,6 +603,7 @@ void GraphPlayer::Play()
 void GraphPlayer::Fill()
 {
     unsigned long elapsed, start, buffered;
+    __int64 at;
     bool complete = m_feed.Complete();
     HRESULT hr;
 
@@ -603,9 +611,17 @@ void GraphPlayer::Fill()
         Fail("the feed has failed", 0);
         return;
     }
-    if (m_state != STATE_PLAYING) return;
+    if (m_state != STATE_PLAYING && !Winds()) return;
     if (!m_filling) {
         if (m_starting || !m_feedSource.Elapsed(&elapsed)) return;
+        if (Winds() && m_winding) return;   // Scan has it
+        if (Winds()) {
+            at = m_baseMs + (__int64)elapsed * m_rate / 1000;
+            if (at < 0) at = 0;
+            if (m_duration != 0 && at > (__int64)m_duration) at = m_duration;
+            m_position = (unsigned long)at;
+            return;
+        }
         m_position = m_baseMs + elapsed;
         if (m_duration != 0 && m_position > m_duration) m_position = m_duration;
         if (complete || m_feed.BufferedMs(m_position) >= LOW_MS) return;
@@ -619,7 +635,21 @@ void GraphPlayer::Fill()
         return;
     }
     if (!m_feed.StartMs(&start)) return;
-    if (m_baseMs != start) m_position = m_baseMs = start;
+    if (m_baseMs != start) {
+        m_baseMs = start;
+        if (!m_winding) m_position = start;
+    }
+    if (Winds()) {
+        // One picture is enough: the next ones come when they are due
+        m_rate = m_feed.Rate();
+        if (!complete && (m_feed.BufferedMs(start) == 0 || GetTickCount() - m_startSince < WIND_LEAD_MS)) return;
+        m_filling = false;
+        m_startSince = GetTickCount();
+        hr = m_control->Run();
+        Log("from %lu ms at %.2f times the speed (0x%08lX)", start, m_rate / 1000.0, hr);
+        if (FAILED(hr)) Fail("the graph does not start", hr);
+        return;
+    }
     if (m_fillMs < SLOW_FILL_MS && !m_feed.Faster()) m_fillMs = SLOW_FILL_MS;
     buffered = m_feed.BufferedMs(m_position);
     if (!complete && buffered < m_fillMs && (buffered == 0 || GetTickCount() - m_startSince < FILL_LIMIT_MS)) return;
@@ -652,10 +682,10 @@ void GraphPlayer::Events()
         switch (code) {
         case EC_COMPLETE:
             Log("the end, at %lu of %lu ms", (unsigned long)m_position, (unsigned long)m_duration);
-            if (m_state != STATE_PLAYING) break;
+            if (m_state != STATE_PLAYING && !Winds()) break;
+            m_position = Winds() && m_rate < 0 ? 0 : m_duration;
             m_state = STATE_ENDED;
             m_starting = false;
-            m_position = m_duration;
             m_host->OnPlayerEvent(PLAYER_ENDED);
             break;
         case EC_ERRORABORT:
@@ -716,7 +746,27 @@ void GraphPlayer::Command()
     }
 }
 
-bool GraphPlayer::Seek(unsigned long ms)
+// The sound is the clock of a graph, but at other speeds there is none. The graph has
+// to be stopped.
+void GraphPlayer::SetClock(bool system)
+{
+    IMediaFilter *filter = NULL;
+    IReferenceClock *clock = NULL;
+    HRESULT hr;
+
+    if (system == m_systemClock) return;
+    if (system) {
+        hr = CoCreateInstance(CLSID_SystemClock, NULL, CLSCTX_INPROC_SERVER, IID_IReferenceClock, (void **)&clock);
+        if (SUCCEEDED(hr)) hr = m_graph->QueryInterface(IID_IMediaFilter, (void **)&filter);
+        if (SUCCEEDED(hr)) hr = filter->SetSyncSource(clock);
+    } else hr = m_graph->SetDefaultSyncSource();
+    if (SUCCEEDED(hr)) m_systemClock = system;
+    else Log("ERROR no other clock (0x%08lX)", hr);
+    Drop(&filter);
+    Drop(&clock);
+}
+
+bool GraphPlayer::Seek(unsigned long ms, long rate)
 {
     LONGLONG at = (LONGLONG)ms * UNITS;
     DWORD start = GetTickCount();
@@ -726,7 +776,10 @@ bool GraphPlayer::Seek(unsigned long ms)
         // The threads of the source end with Stop and start with Pause
         m_control->Stop();
         DropEvents();
-        m_feed.Seek(ms);
+        SetClock(rate != 1000);
+        m_feedRate = rate;
+        if (rate != 1000 && !m_speeds) m_feed.Wind(ms, rate);
+        else m_feed.Seek(ms, rate);
         m_baseMs = 0xFFFFFFFF;              // known when the PC has answered
         hr = m_control->Pause();
     } else hr = m_seeking->SetPositions(&at, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
@@ -744,6 +797,11 @@ void GraphPlayer::DoStart(long ms, long rate)
     if (ms < 0) ms = m_state == STATE_ENDED ? 0 : (long)position;
     if (m_duration != 0 && (unsigned long)ms > m_duration) ms = m_duration;
     difference = (unsigned long)ms > position ? ms - position : position - ms;
+    if (rate != 1000 && m_rtsp && m_speeds) {
+        if (Winds() && rate == m_feedRate && difference < SAME_PLACE_MS) return;
+        WindFeed(ms, rate);
+        return;
+    }
     if (rate != 1000) {
         DoScan(ms, rate);
         return;
@@ -765,6 +823,17 @@ void GraphPlayer::DoStart(long ms, long rate)
     if (FAILED(hr)) Fail("the graph does not start", hr);
 }
 
+void GraphPlayer::WindFeed(unsigned long ms, long rate)
+{
+    Seek(ms, rate);
+    m_rate = rate;
+    m_startSince = m_scanSince = GetTickCount();
+    m_scanFrom = ms;
+    m_starting = m_filling = true;
+    m_state = STATE_SCANNING;
+    Log("%s from %lu ms, %ld times the speed", m_winding ? "stills" : "the PC winds", ms, rate / 1000);
+}
+
 void GraphPlayer::DoWind(int direction)
 {
     static const long RATES[] = { 8000, 16000, 32000 };
@@ -781,7 +850,11 @@ void GraphPlayer::DoWind(int direction)
     if (m_state != STATE_PLAYING && m_state != STATE_SCANNING) return;
     if (m_state == STATE_SCANNING && (m_rate > 0) == (direction > 0))
         while (i < COUNT - 1 && RATES[i] <= (m_rate > 0 ? m_rate : -m_rate)) i++;
-    m_winding = true;
+    m_winding = m_quiet = true;
+    if (m_rtsp && HasVideo()) {
+        WindFeed(m_position, direction > 0 ? RATES[i] : -RATES[i]);
+        return;
+    }
     DoScan(m_position, direction > 0 ? RATES[i] : -RATES[i]);
 }
 

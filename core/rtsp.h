@@ -62,6 +62,7 @@ struct SdpStream
 struct SdpDescription
 {
     double seconds;                         // 0 = unknown, live
+    bool speeds;                            // the PC can play it faster, forward and back
     std::vector<SdpStream> streams;
 };
 

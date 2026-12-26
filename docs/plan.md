@@ -13,7 +13,7 @@ native in the BSP.
 | M3 | Session: dispatcher, capabilities, state, media-control stubs | Media Center starts its shell and sends scene data | Passed 2026-12-24 on the Pi 3 with `m1rdp`: shell active, 20 MB of scene data in 50 s, no errors, data buffers given back to the PC |
 | M4 | UI renderer (largest part) | Start menu correct and usable; frame times logged | Done 2026-12-25 on the Pi 3 with `m1rdp`: start menu, libraries, details pages, dialogs, setup wizards and slide show are drawn correctly; 13-21 ms per frame in the start menu, 23-39 ms in the libraries with four drawing threads. What was left open is listed below |
 | M5 | Input (remote, keyboard) and UI sounds | The UI can be driven from the remote, and its sounds are heard | Passed 2026-12-25 on the Pi 3 with `m1rdp`: 3 minutes driven with the remote (navigation, digits, green button, More info), focus never lost, 63 sounds played, none failed. Two of 101 presses were lost because the control's `SendKeys` failed; it is tried again now, not yet run on the device |
-| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Music as PCM is written (play, pause, seek, end) and tested on the desktop with a simulated server. On the device M4A and MP3 play to the end, with the right time, pause and resume, Skip and the next song of a queue. Fast forward and Rewind are done by the player alone (8, 16, 32 times, without sound; Play goes on from there): runs on the device. The original files over HTTP, sound and video, are written (`httprelay`, `graphplayer`, transparent video area in `core/scene`); on the device M4A and MP3 play this way, with seeking and Skip. H.264 MP4 plays too, full screen and in the corner, with seeking, from the library and from an add-in's own server. 4:3 video and Media Center's zoom modes work too. A black window covers the desktop below the video. Video and WMA over RTSP, as converted by the PC, play on the device (H.264, WVC1, WMV3, WMV2, MPEG-4). The PC sends files of the library at twice the speed; videos of an add-in come at normal speed, and play without a pause |
+| M6 | Playback: music, then video, then seek, trick play, A/V sync | Library items play | Started: `m1rdp` answers OpenMedia by asking the PC for the description of the medium, logs it (`media:`) and refuses. Run on the device with five kinds of file: all are offered in a form that looks playable (`docs/protocol.md`). Music as PCM is written (play, pause, seek, end) and tested on the desktop with a simulated server. On the device M4A and MP3 play to the end, with the right time, pause and resume, Skip and the next song of a queue. Fast forward and Rewind work for `.wmv` with Media Center; for the rest the player does it alone (8, 16, 32 times, without sound; Play goes on from there). The original files over HTTP, sound and video, are written (`httprelay`, `graphplayer`, transparent video area in `core/scene`); on the device M4A and MP3 play this way, with seeking and Skip. H.264 MP4 plays too, full screen and in the corner, with seeking, from the library and from an add-in's own server. 4:3 video and Media Center's zoom modes work too. A black window covers the desktop below the video. Video and WMA over RTSP, as converted by the PC, play on the device (H.264, WVC1, WMV3, WMV2, MPEG-4). The PC sends files of the library at twice the speed; videos of an add-in come at normal speed, and play without a pause |
 | M7 | Finish: reconnect, settings and pairing screen, autostart | | |
 
 Develop on the Pi 3 first; the Pi 1 is the performance target.
@@ -69,7 +69,6 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 ## Open questions
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
-- Is recorded TV encrypted (`a=key-mgmt:wmdrm`), although the URL says `WMDRMND=0`? Look at the RTP data.
 - Videos of an add-in on a server that needs its host name do not play, because Media Center sends only the address. Playing the
   converted form (video over RTSP) would avoid it, because there the PC fetches the file.
 - Video over RTSP: are small frames put together in one packet?
@@ -79,12 +78,15 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   offer for WMV3 files, and for DivX and DVD?
 - 1.9 s pass from Skip to the next M4A song, 0.4 s for each of four measurements of the network (`docs/protocol.md`). Playing the
   original file saves one. 0.3 s of each need CE's LLTD responder in the image; a measurement that works may take time, too.
-- **Fast forward and Rewind are not solved.** Other extenders do it with Media Center's knowledge, ours does not: the player
-  winds alone (`Wind`), and Media Center shows only the position. Media Center asks for other speeds only if the PC's
-  streaming session lists some for the item (`docs/protocol.md`); for MP3 and PCM it does not. To find out: what makes the PC
-  list speeds, such as other headers or capabilities of the extender, or another form of the item (HTTP, WMA)? A
-  capture of a real extender would show it. Both players are ready for a speed in Start; they move the position without
-  sound or picture. Once Media Center asks itself, `Wind` has to go.
+- **Fast forward and Rewind where the PC lists speeds** (`.wmv`) work on the device with Media Center's knowledge, at 5 times the speed,
+  forward and back. Not tried: more presses (7 and 10 times), and winding back to the start.
+- **Fast forward and Rewind for everything else** is ours alone (`Wind`): 8, 16 and 32 times the speed. No extender can do it with Media
+  Center's knowledge; a Linksys DMA2200 ignores the buttons. For video over RTSP the feed asks the PC for one place after the other and
+  shows a key frame of each (`MediaFeed::Wind`); video over HTTP and music have only the position. Media Center gets the buttons,
+  too, so that it shows the position, again every 2.5 s while a video winds. Works on the device. Not measured: how many
+  stills come in a second.
+- VideoCore's decoder keeps two pictures back: when winding, the first came with the third key frame, 1.3 s late. So each key frame is
+  now given to it three times. Does every decoder take that?
 - On the device, a constant that the compiler kept in the register d8 (to be preserved by every call) was apparently lost
   over calls to waveOut: the position stayed 0. With whole numbers in `mediaplayer` it is right. If a small test program confirms
   it, the fault is in CE or the BSP and can affect all floating-point code.
@@ -94,4 +96,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - Does the PC's original `Mcx2Prov.exe` accept our certificate once our CA and its revocation list are
   installed? SoftSled2's certificates have no revocation list, which is why it needs a patched one.
 
-DRM-protected recordings are out of scope.
+## Out of scope
+- **TV and Recorded TV, for the moment.** The sample recording does not play, and there is no tuner to test the rest. Not known:
+  whether recordings are encrypted (`a=key-mgmt:wmdrm`), although the URL says `WMDRMND=0`; the RTP data would show it.
+- DRM-protected recordings, also later.

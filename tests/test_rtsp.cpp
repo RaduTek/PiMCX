@@ -49,6 +49,25 @@ static const char SDP[] =
     "a=fmtp:99 apt=98;rtx-time=20000\r\n"
     "a=control:video\r\n";
 
+static bool Speeds(const char *list)
+{
+    SdpDescription d;
+    return SdpParse(string("v=0\r\na=contentFeatures.dlna.org:DLNA.ORG_OP=10;") + list + "\r\nm=audio 0 RTP/AVPF 96\r\n", &d) && d.speeds;
+}
+
+static void TestSpeeds()
+{
+    SdpDescription d;
+
+    CHECK(Speeds("DLNA.ORG_PS=-20,-10,-1/2,1/2,3/4,2,20;DLNA.ORG_FLAGS=83100000;DLNA.ORG_MAXSP=5"));
+    CHECK(Speeds("DLNA.ORG_PS=-1/2,1/2"));
+    CHECK(!Speeds("DLNA.ORG_PS=2,5,10;DLNA.ORG_FLAGS=-1,2"));
+    CHECK(!Speeds("DLNA.ORG_PS=-5,-2"));
+    CHECK(!Speeds("DLNA.ORG_PS="));
+    CHECK(!Speeds("DLNA.ORG_FLAGS=83100000"));
+    CHECK(SdpParse(SDP, &d) && !d.speeds);
+}
+
 static string Answer(const string &body)
 {
     char size[32];
@@ -133,6 +152,7 @@ static void TestDescription()
 int main()
 {
     TestMessages();
+    TestSpeeds();
     TestDescription();
     printf(s_failed ? "test_rtsp: %d check(s) FAILED\n" : "test_rtsp: passed\n", s_failed);
     return s_failed != 0;

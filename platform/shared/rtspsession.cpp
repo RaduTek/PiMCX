@@ -47,7 +47,7 @@ static void CloseSocket(SOCKET *s)
 
 RtspSession::RtspSession()
     : m_host(NULL), m_end(NULL), m_count(0), m_tcp(INVALID_SOCKET), m_started(false), m_answered(false),
-      m_gone(true), m_streaming(false), m_serverPlays(false), m_canFaster(false), m_faster(false), m_number(0), m_waitingFor(0), m_lastKeepAlive(0)
+      m_gone(true), m_streaming(false), m_serverPlays(false), m_scaled(false), m_scale(1000), m_canFaster(false), m_faster(false), m_number(0), m_waitingFor(0), m_lastKeepAlive(0)
 {
     int i;
 
@@ -281,6 +281,7 @@ bool RtspSession::Open(const string &url, RtspSessionHost *host, const volatile 
     // has another URL when this one is refused
     if (answer.status != 200 || !SdpParse(answer.body, &m_description)) return false;
     // Without this word a client must not send Speed (MS-RTSP 2.2.6.10.2)
+    m_scaled = false;
     m_canFaster = answer.Header("Supported").find("com.microsoft.wm.fastcache") != string::npos;
     m_base = answer.Header("Content-Base");
     if (m_base.empty()) m_base = m_url.substr(0, m_url.rfind('/') + 1);
@@ -401,7 +402,8 @@ void RtspSession::LogAnswer(const RtspMessage &m)
 
     Log("DESCRIBE: %.100s", m.firstLine.c_str());
     if (SdpParse(m.body, &d)) {
-        Log("*** %u streams, %.1f s", (unsigned)d.streams.size(), d.seconds);
+        Log("*** %u streams, %.1f s, %s", (unsigned)d.streams.size(), d.seconds,
+            d.speeds ? "can be played faster" : "no other speeds");
         for (i = 0; i < d.streams.size(); i++) m_host->OnRtspLog("*** " + SdpSummary(d.streams[i]));
         // Nothing new in the description of PCM
         if (d.streams.size() == 1 && d.streams[0].encoding == "L16") return;
@@ -420,7 +422,7 @@ void RtspSession::LogAnswer(const RtspMessage &m)
 //------------------------------------------------------------------------------
 // Playing
 
-bool RtspSession::Play(long ms, unsigned long *startMs, bool faster)
+bool RtspSession::Play(long ms, unsigned long *startMs, bool faster, long scale)
 {
     RtspMessage answer;
     string extra, range;
@@ -438,18 +440,34 @@ bool RtspSession::Play(long ms, unsigned long *startMs, bool faster)
         sprintf(text, "Range: npt=%ld.%03ld-\r\n", ms / 1000, ms % 1000);
         extra = text;
     }
-    faster = faster && m_canFaster;
+    // As a Linksys DMA2200 does it; it names the scale each time
+    if (scale != 1000 || m_scaled) {
+        sprintf(text, "Scale: %.3f\r\n", scale / 1000.0);
+        extra += text;
+        m_scaled = true;
+    }
+    faster = faster && m_canFaster && scale == 1000;
     if (!Request("PLAY", m_url, extra + (faster ? "Speed: 2.0\r\n" : "") + COMMON, &answer, ANSWER_MS)) return false;
     if (faster && answer.status != 200) {
         Log("PLAY at twice the speed: %.100s", answer.firstLine.c_str());
         m_canFaster = false;
         if (!Request("PLAY", m_url, extra + COMMON, &answer, ANSWER_MS)) return false;
     }
+    if (answer.status != 200 && scale != 1000 && scale != 5000 && scale != -5000) {
+        Log("PLAY at %.2f times the speed: %.100s", scale / 1000.0, answer.firstLine.c_str());
+        return Play(ms, startMs, false, scale < 0 ? -5000 : 5000);      // known to work
+    }
     if (answer.status != 200) {
         Log("PLAY: %.100s", answer.firstLine.c_str());
         return false;
     }
     m_serverPlays = true;
+    m_scale = 1000;
+    if (scale != 1000) {
+        m_scale = (long)(atof(answer.Header("Scale").c_str()) * 1000);
+        if (m_scale == 0) m_scale = 1000;   // it says nothing about it
+        Log("PLAY: asked for %.2f times the speed, the PC says '%.20s'", scale / 1000.0, answer.Header("Scale").c_str());
+    }
     m_faster = faster && atof(answer.Header("Speed").c_str()) > 1;
     if (faster) Log("PLAY: asked for speed 2, the PC says '%.20s'", answer.Header("Speed").c_str());
     range = answer.Header("Range");

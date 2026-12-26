@@ -396,9 +396,9 @@ static bool Wait(HANDLE h)
 static void TestToTheEnd(bool damage, int forEver)
 {
     Server server(KIND_PCM);
-    MediaPlayer player;
-    Sink sink;
     Host host;
+    Sink sink;
+    MediaPlayer player;
     int before = s_failed;
 
     server.damage = damage;
@@ -427,9 +427,9 @@ static void TestToTheEnd(bool damage, int forEver)
 static void TestPauseAndSeek()
 {
     Server server(KIND_PCM);
-    MediaPlayer player;
-    Sink sink;
     Host host;
+    Sink sink;
+    MediaPlayer player;
     unsigned long position;
     int before = s_failed;
 
@@ -465,9 +465,9 @@ static void TestPauseAndSeek()
 static void TestScan()
 {
     Server server(KIND_PCM);
-    MediaPlayer player;
-    Sink sink;
     Host host;
+    Sink sink;
+    MediaPlayer player;
     unsigned long position;
     int before = s_failed;
 
@@ -504,9 +504,9 @@ static void TestScan()
 static void TestWind()
 {
     Server server(KIND_PCM);
-    MediaPlayer player;
-    Sink sink;
     Host host;
+    Sink sink;
+    MediaPlayer player;
     unsigned long position;
     int before = s_failed;
 
@@ -551,9 +551,9 @@ static void TestWind()
 static void TestRefused(Kind kind, const char *scheme, const char *log)
 {
     Server server(kind);
-    MediaPlayer player;
-    Sink sink;
     Host host;
+    Sink sink;
+    MediaPlayer player;
 
     server.Begin();
     CHECK(player.Open(server.Url(scheme), &sink, &host) && Wait(host.opened) && !host.ok && host.calls == 1);

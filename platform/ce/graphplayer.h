@@ -46,7 +46,8 @@ public:
     void Close();
     void Start(long ms, long rate);
     void Pause();
-    bool Wind(int direction);
+    bool Wind(int direction);               // false: the button is only for Media Center
+    bool WindingVideo() const { return m_winding && m_picture; }
     void SetVolume(unsigned long volume) { m_volume = volume; }
     unsigned long DurationMs() const { return m_duration; }
     unsigned long PositionMs() const { return m_position; }
@@ -71,6 +72,10 @@ private:
     void DoWind(int direction);
     void DoScan(unsigned long ms, long rate);
     void Scan();
+    // The feed has pictures at another speed, from the PC or, if m_winding, one by one
+    bool Winds() const { return m_state == STATE_SCANNING && m_feedRate != 1000; }
+    void WindFeed(unsigned long ms, long rate);
+    void SetClock(bool system);
     void Events();
     void DropEvents();
     bool HasVideo() const { return m_window != NULL || m_yuv.Active(); }
@@ -79,7 +84,7 @@ private:
     void LogPlace(bool refused);
     void LogGraph();
     void Fail(const char *why, long code);
-    bool Seek(unsigned long ms);
+    bool Seek(unsigned long ms, long rate = 1000);
     void Log(const char *format, ...);
     void Tell(const std::string &text);
     void Opened(bool ok);
@@ -101,6 +106,8 @@ private:
     volatile unsigned long m_volume, m_duration, m_position;
     volatile State m_state;                 // Wind reads it, too
     volatile bool m_winding;                // scanning because of Wind
+    volatile bool m_picture;                // it has video
+    volatile bool m_speeds;                 // Media Center asks for other speeds itself
 
     // The thread's own
     IGraphBuilder *m_graph;
@@ -120,6 +127,8 @@ private:
     bool m_filling;                         // RTSP: collects before it runs
     unsigned long m_fillMs, m_baseMs, m_fills;
     long m_rate;                            // while scanning
+    long m_feedRate;                        // RTSP: what the PC was asked for
+    bool m_systemClock;
     unsigned long m_scanFrom;
     DWORD m_scanSince;
 };

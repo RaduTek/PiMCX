@@ -185,7 +185,8 @@ struct Server
     volatile bool end;
     bool slow;                              // takes Speed, but answers 1
     bool breaks, canFaster, refuses;        // names the feature for Speed; does not take it all the same
-    std::vector<string> requests;
+    std::vector<string> requests;           // under lock
+    mutable CRITICAL_SECTION lock;
     std::vector<string> sent[2];            // packets by number, for asking again
     int again;
 
@@ -199,6 +200,7 @@ struct Server
         CHECK(bind(listener, (sockaddr *)&a, sizeof(a)) == 0 && listen(listener, 1) == 0);
         getsockname(listener, (sockaddr *)&a, &size);
         port = ntohs(a.sin_port);
+        InitializeCriticalSection(&lock);
         thread = CreateThread(NULL, 0, Proc, this, 0, NULL);
     }
     ~Server()
@@ -207,6 +209,7 @@ struct Server
         closesocket(listener);
         WaitForSingleObject(thread, 5000);
         CloseHandle(thread);
+        DeleteCriticalSection(&lock);
     }
     string Url() const
     {
@@ -217,20 +220,25 @@ struct Server
     int Asked(const char *text) const
     {
         int n = 0;
+        EnterCriticalSection(&lock);
         for (size_t i = 0; i < requests.size(); i++) if (requests[i].find(text) != string::npos) n++;
+        LeaveCriticalSection(&lock);
         return n;
     }
     static DWORD WINAPI Proc(LPVOID p) { ((Server *)p)->Run(); return 0; }
     void Run();
-    void Send(int stream, int frame, sockaddr_in *to);
+    void Send(int stream, int frame, sockaddr_in *to, long at = -1);
 };
 
-void Server::Send(int stream, int frame, sockaddr_in *to)
+// at: ms after the start of the medium, if not where the frame belongs
+void Server::Send(int stream, int frame, sockaddr_in *to, long at)
 {
     string data = Data(stream, frame), piece, packet;
     unsigned long time = stream == 1 ? VIDEO_TIME + frame * 40 : AUDIO_TIME + frame * 160;
     size_t pos;
     int flags;
+
+    if (at >= 0) time = VIDEO_TIME + at;
 
     for (pos = 0; pos < data.size(); pos += piece.size()) {
         piece = data.substr(pos, 1000);
@@ -249,7 +257,8 @@ void Server::Run()
 {
     SOCKET s = accept(listener, NULL, NULL), rtcp = socket(AF_INET, SOCK_DGRAM, 0);
     sockaddr_in to[2], a = { 0 };
-    int size = sizeof(a), rtcpPort, next = 0, n, began = 0, i;
+    int size = sizeof(a), rtcpPort, next = 0, n, began = 0, i, scale = 1;
+    double from = 0;
     bool playing = false;
     unsigned long nonBlocking = 1;
     char buffer[4096], text[400];
@@ -275,7 +284,10 @@ void Server::Run()
         while (!in.empty() && (used = RtspParse(in.data(), in.size(), &m)) != 0 && used != RTSP_BAD) {
             in.erase(0, used);
             if (m.status != 0) continue;
-            requests.push_back(m.firstLine + " " + m.Header("Range") + " speed=" + m.Header("Speed"));
+            EnterCriticalSection(&lock);
+            requests.push_back(m.firstLine + " " + m.Header("Range") + " speed=" + m.Header("Speed") +
+                " scale=" + m.Header("Scale"));
+            LeaveCriticalSection(&lock);
             string head = "RTSP/1.0 200 OK\r\nCSeq: " + m.Header("CSeq") + "\r\n", body;
             if (m.firstLine.compare(0, 8, "DESCRIBE") == 0) {
                 body = "v=0\r\ns=Secret title\r\na=range:npt=0-8.000\r\n"
@@ -294,24 +306,46 @@ void Server::Run()
                 head += text;
             }
             if (m.firstLine.compare(0, 5, "PAUSE") == 0) playing = false;
-            if (refuses && !m.Header("Speed").empty()) {
+            if (m.firstLine.compare(0, 4, "PLAY") == 0 && atoi(m.Header("Scale").c_str()) == 7) {
+                head = "RTSP/1.0 457 Invalid Range\r\nCSeq: " + m.Header("CSeq") + "\r\n";
+            } else if (refuses && !m.Header("Speed").empty()) {
                 head = "RTSP/1.0 451 Parameter Not Understood\r\nCSeq: " + m.Header("CSeq") + "\r\n";
             } else if (m.firstLine.compare(0, 4, "PLAY") == 0) {
-                double from = m.Header("Range").empty() ? 0 : atof(m.Header("Range").c_str() + 4);
+                from = m.Header("Range").empty() ? 0 : atof(m.Header("Range").c_str() + 4);
                 next = (int)(from * 25) / 20 * 20;              // key frame before it, where sound starts, too
+                scale = m.Header("Scale").empty() ? 1 : atoi(m.Header("Scale").c_str());
+                while (scale > 1 && next < from * 25) next += KEY_EVERY;    // the next key frame that way
                 began = next;
                 playing = true;
                 start = GetTickCount();
                 sprintf_s(text, "Range: npt=%.3f-8.000\r\nRTP-Info: url=audio;seq=%d;rtptime=%lu, url=video;seq=%d;rtptime=%lu\r\n",
-                    next / 25.0, (int)sent[0].size() & 0xFFFF, AUDIO_TIME + next * 40ul, (int)sent[1].size() & 0xFFFF,
-                    VIDEO_TIME + next * 40);
+                    scale == 1 ? next / 25.0 : from, (int)sent[0].size() & 0xFFFF, AUDIO_TIME + next * 40ul, (int)sent[1].size() & 0xFFFF,
+                    VIDEO_TIME + (scale == 1 ? next * 40 : (int)(from * 1000)));
                 head += text;
+                if (scale != 1) {
+                    sprintf_s(text, "Scale: %d\r\n", scale);
+                    head += text;
+                }
                 if (!m.Header("Speed").empty()) head += slow ? "Speed: 1\r\n" : "Speed: 2\r\n";
             }
             head += "\r\n" + body;
             send(s, head.data(), (int)head.size(), 0);
         }
-        while (playing && next < FRAMES && (next - began) * 40 < (int)(GetTickCount() - start) * SPEED) {
+        // As in the capture of a Linksys DMA2200: key frames by the clock, no sound
+        while (playing && scale != 1) {
+            long after = (long)((next * 40 - from * 1000) / scale);
+            if (next >= 0 && next < FRAMES && after > (long)(GetTickCount() - start) * SPEED) break;
+            if (next < 0 || next >= FRAMES) {
+                playing = false;
+                sprintf_s(text, "ANNOUNCE rtsp://x/ RTSP/1.0\r\nRTP-Info: url=audio;seq=%d;rtptime=1, url=video;seq=%d;rtptime=1\r\n"
+                    "Event-Type.dlna.org: 2000\r\nCSeq: 1\r\n\r\n", (int)sent[0].size() & 0xFFFF, (int)sent[1].size() & 0xFFFF);
+                send(s, text, (int)strlen(text), 0);
+                break;
+            }
+            Send(1, next, to, (long)(from * 1000) + after);
+            next += scale < 0 ? -KEY_EVERY : KEY_EVERY;
+        }
+        while (playing && scale == 1 && next < FRAMES && (next - began) * 40 < (int)(GetTickCount() - start) * SPEED) {
             if (breaks && next > FRAMES / 2) {
                 end = true;
                 break;
@@ -390,8 +424,8 @@ static bool ReadAll(MediaFeed *feed, int stream, int first)
 static void TestFeed(int loseEvery)
 {
     Server server;
+    Host host;                              // before the feed, whose thread uses it
     MediaFeed feed;
-    Host host;
     FeedFrame f;
     unsigned long ms;
     int before = s_failed, i;
@@ -423,8 +457,8 @@ static void TestFeed(int loseEvery)
 static void TestHold()
 {
     Server server;
+    Host host;                              // before the feed, whose thread uses it
     MediaFeed feed;
-    Host host;
     int before = s_failed;
 
     feed.SetHoldMs(3000);
@@ -441,8 +475,8 @@ static void TestHold()
 static void TestFaster(bool can, bool refuses, bool slow)
 {
     Server server;
+    Host host;                              // before the feed, whose thread uses it
     MediaFeed feed;
-    Host host;
     int before = s_failed;
 
     server.canFaster = can;
@@ -458,11 +492,107 @@ static void TestFaster(bool can, bool refuses, bool slow)
     if (s_failed != before) host.Show();
 }
 
+// Key frames only, at times that count by the clock; the sound is at its end at once
+static bool ReadWinding(MediaFeed *feed, unsigned long from, int scale, int first)
+{
+    FeedFrame f;
+    unsigned long ms = 0;
+    DWORD start = GetTickCount();
+    MediaFeed::Result r;
+    int n = first, copy = 0;
+
+    while (GetTickCount() - start < 8000) {
+        r = feed->Read(1, &f, 50);
+        if (r == MediaFeed::NOTHING) continue;
+        if (!feed->StartMs(&ms) || ms != from || feed->Rate() != scale * 1000) return false;
+        if (r == MediaFeed::END) return (n < 0 || n >= FRAMES) && feed->Read(0, &f, 0) == MediaFeed::END && feed->Complete();
+        if (!f.key || f.data != Data(1, n) || (long)f.ms != (long)from + (n * 40 - (long)from) / scale + copy) {
+            printf("    winding: frame %d is wrong: at %lu ms\n", n, f.ms);
+            return false;
+        }
+        if (++copy < 3) continue;           // for the decoder
+        copy = 0;
+        n += scale < 0 ? -KEY_EVERY : KEY_EVERY;
+    }
+    return false;
+}
+
+static void TestWinding()
+{
+    Server server;
+    Host host;                              // before the feed, whose thread uses it
+    MediaFeed feed;
+    int before = s_failed;
+
+    server.canFaster = true;
+    CHECK(feed.Open(server.Url(), &host));
+    feed.Seek(3000, 5000);
+    CHECK(ReadWinding(&feed, 3000, 5, 80));
+    CHECK(server.Asked("npt=3.000- speed= scale=5.000") == 1);
+    feed.Seek(5000, -5000);
+    CHECK(ReadWinding(&feed, 5000, -5, 120));
+    feed.Seek(1600);                        // the normal speed again, by name
+    CHECK(ReadAll(&feed, 1, 40) && ReadAll(&feed, 0, 10) && feed.Rate() == 1000);
+    CHECK(server.Asked("npt=1.600- speed=2.0 scale=1.000") == 1);
+    feed.Seek(3000, 7000);                  // refused
+    CHECK(ReadWinding(&feed, 3000, 5, 80) && !feed.Failed());
+    CHECK(server.Asked("scale=7.000") == 1 && server.Asked("scale=5.000") == 2);
+    if (s_failed != before) host.Show();
+}
+
+// The PC starts at the key frame before the place that it is asked for
+static void Stills(MediaFeed *feed, unsigned long from, int scale)
+{
+    FeedFrame f;
+    DWORD start = GetTickCount();
+    unsigned long last = 0;
+    long at, place;
+    int n, count = 0, wrong = 0;
+
+    feed->Wind(from, scale * 1000);
+    while (GetTickCount() - start < 1900) {
+        if (feed->Read(1, &f, 20) != MediaFeed::FRAME) continue;
+        at = f.ms - count % 3;
+        if (count % 3 == 0) {
+            if (count != 0 && f.ms < last + 98) wrong++;
+            // A late still is one for an earlier place
+            place = (long)from + (at - (long)from + 400) * scale;
+            for (n = 0; n < FRAMES && Data(1, n) != f.data; n += 20) ;
+            if (n >= FRAMES || !f.key || !f.discontinuity || place - n * 40 > 800 + 400 || place - n * 40 < -400) {
+                printf("    still %d is of %d ms, not %ld\n", count / 3, n * 40, place);
+                wrong++;
+            }
+        } else if (f.ms != last + 1 || !f.key || f.discontinuity) wrong++;
+        last = f.ms;
+        count++;
+    }
+    CHECK(wrong == 0 && count % 3 == 0 && count >= 9);
+    CHECK(feed->Rate() == scale * 1000 && feed->Read(0, &f, 0) == MediaFeed::END);
+    CHECK(!feed->Failed() && feed->Read(1, &f, 0) == MediaFeed::NOTHING);     // beyond the medium it only waits
+}
+
+static void TestStills()
+{
+    Server server;
+    Host host;                              // before the feed, whose thread uses it
+    MediaFeed feed;
+    int before = s_failed;
+
+    CHECK(feed.Open(server.Url(), &host));
+    feed.Seek(0);
+    Stills(&feed, 500, 4);
+    Stills(&feed, 7500, -4);
+    CHECK(server.Asked("scale=4") == 0);
+    feed.Seek(1600);
+    CHECK(ReadAll(&feed, 1, 40) && ReadAll(&feed, 0, 10) && feed.Rate() == 1000);
+    if (s_failed != before) host.Show();
+}
+
 static void TestTrouble()
 {
     Server breaks, stopped;
+    Host host;                              // before the feed, whose thread uses it
     MediaFeed feed;
-    Host host;
     FeedFrame f;
     DWORD start;
     int i;
@@ -496,6 +626,8 @@ int main()
     TestFaster(true, false, false);
     TestFaster(true, false, true);
     TestFaster(true, true, false);
+    TestWinding();
+    TestStills();
     TestTrouble();
     WSACleanup();
     printf(s_failed ? "test_feed: %d check(s) FAILED\n" : "test_feed: passed\n", s_failed);

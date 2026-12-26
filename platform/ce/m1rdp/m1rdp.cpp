@@ -49,11 +49,13 @@
 #define TIMER_HELLO         3
 #define TIMER_FOCUS         4
 #define TIMER_PRESS         5
+#define TIMER_WIND          6
 #define FOCUS_MS            500
 #define PRESS_RETRY_MS      20
 #define PRESS_GIVE_UP_MS    1000            // a later answer would only surprise
 #define KEYS_MS             20
 #define EXIT_MS             10000           // then the exit keys end the process
+#define WIND_SHOW_MS        2500            // Media Center hides the position after some seconds
 #define HELLO_MS            10000           // see TIMER_HELLO
 #define ALIVE_MS            5000
 #define CLOSE_TIMEOUT_MS    5000
@@ -978,9 +980,12 @@ static void QueuePress(const RemoteButton *button)
     if (s_presses.size() == 1) SendPresses();       // otherwise the timer is running
 }
 
-// The PC offers no other speeds for music, so Media Center drops the request
-// before it gets to us (docs/protocol.md). The player winds alone and Media Center
-// only sees the position. Play then goes on from there.
+// Where the PC lists no other speeds, as for music, Media Center drops the request
+// before it gets to us (docs/protocol.md). There the player winds alone and Media
+// Center only sees the position. Play then goes on from there. Media Center gets Fast
+// forward and Rewind all the same: it shows the position then, but only for a while.
+static const RemoteButton *s_windButton;
+
 static BOOL WindMedia(const RemoteButton *button)
 {
     int direction;
@@ -994,6 +999,12 @@ static BOOL WindMedia(const RemoteButton *button)
     }
     if (!(s_fGraph ? s_graph.Wind(direction) : s_player.Wind(direction))) return FALSE;
     Log("remote: %s, for the player", button->name);
+    KillTimer(s_hMain, TIMER_WIND);
+    if (direction != 0) {
+        s_windButton = button;
+        QueuePress(button);
+        if (s_fGraph) SetTimer(s_hMain, TIMER_WIND, WIND_SHOW_MS, NULL);
+    }
     return TRUE;
 }
 
@@ -1277,6 +1288,9 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
             DestroyWindow(hWnd);
         } else if (wParam == TIMER_PRESS) {
             SendPresses();
+        } else if (wParam == TIMER_WIND) {
+            if (s_connectedTick != 0 && s_fGraph && s_graph.WindingVideo()) QueuePress(s_windButton);
+            else KillTimer(hWnd, TIMER_WIND);
         } else if (wParam == TIMER_FOCUS) {
             CheckFocus();
         } else if (wParam == TIMER_HELLO) {
@@ -1316,6 +1330,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_HELLO);
         KillTimer(hWnd, TIMER_FOCUS);
         KillTimer(hWnd, TIMER_PRESS);
+        KillTimer(hWnd, TIMER_WIND);
         s_remote.Stop();
         s_plane.Stop();
         s_soundOut.Stop();

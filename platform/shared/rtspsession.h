@@ -53,13 +53,16 @@ public:
     bool Setup();                           // all streams of the description
     // ms: -1 = the start, without naming it. *startMs: where the PC really starts.
     // faster: at twice the speed of the medium, if the PC can.
-    bool Play(long ms, unsigned long *startMs, bool faster = false);
+    // scale: speed of the medium in thousandths, negative = back; then ms is needed. Only
+    // key frames come, and no sound. RTP time goes on by the clock.
+    bool Play(long ms, unsigned long *startMs, bool faster = false, long scale = 1000);
     void Pause();
     void Close();                           // TEARDOWN
 
     void Poll(DWORD waitMs);
     void Feedback();                        // reports and requests for lost packets, when due
     void KeepAlive();                       // when due
+    long Scale() const { return m_scale; }  // the speed that the PC has agreed to
     bool Faster() const { return m_faster; }    // the PC has agreed to that
     void SetStreaming(bool on) { m_streaming = on; }    // whether the host gets OnRtspData
     bool Gone() const { return m_gone; }    // the PC has closed the connection
@@ -89,6 +92,8 @@ private:
     sockaddr_in m_server;
     RtspMessage m_answer;
     bool m_started, m_answered, m_gone, m_streaming, m_serverPlays;
+    bool m_scaled;                          // the Scale header has been used
+    long m_scale;
     bool m_canFaster, m_faster;             // the PC takes the Speed header; it sends faster
     int m_number, m_waitingFor;
     DWORD m_lastKeepAlive;
