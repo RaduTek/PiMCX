@@ -20,6 +20,8 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - `platform/shared/`: Winsock code that is the same on the device and the desktop.
 - `platform/win32/`: desktop test harness for `core/`, run on the host PC against a real Media Center
   or recorded data.
+- `pcsetup/`: `PiMCXSetup.exe` for the Media Center PC (C#, .NET 3.5, VS2008): makes the device identity on the SD card and
+  makes the PC accept it.
 - `bsp/`: copies from CEonPi (MPL 2.0; `mmalwire.h` carries Broadcom's BSD licence). **Never edit
   here**; run `tools\sync-bsp.ps1`. `bsp/VERSION.txt` names the CEonPi commit.
 - `tests/`: small sanitised test data and tests.

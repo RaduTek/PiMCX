@@ -124,9 +124,10 @@ UPnP descriptions and then calls two SOAP services. Checked against the M0 captu
 - The device certificate names the device's UUID as a `URI:uuid:...` alternative name and has the key
   usages client authentication and 1.3.6.1.4.1.311.10.5.12.
 
-M0 paired with
-SoftSled2's own CA: its root certificate installed on the PC, and the PC's `Mcx2Prov.exe` replaced
-with SoftSled2's patched version. Pairing with an unmodified PC has not been demonstrated.
+**An unmodified PC accepts only certificates from Microsoft.** After the four rounds `ehome\Mcx2Prov.exe` checks the
+device certificate against the PC's trusted roots, and then with `CERT_CHAIN_POLICY_MICROSOFT_ROOT`. With our own CA, installed
+with a revocation list, Media Center stops there with "Invalid Device Certificate" and never sends Confirm. With the policy's
+number changed from 7 to 1 (one byte, `pcsetup/Provisioner.cs`) Windows 7 x64 pairs. SoftSled2's patched file has the same change.
 
 ## Playback
 From the M0 captures (SoftSled2 as the extender, a WVC1 `.wmv` file):

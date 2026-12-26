@@ -22,6 +22,7 @@ call :player || exit /b 1
 call :feed || exit /b 1
 call :qosport || exit /b 1
 call :httprelay || exit /b 1
+call :pcsetup || exit /b 1
 exit /b 0
 
 :dslr
@@ -63,6 +64,29 @@ exit /b %ERRORLEVEL%
 :httprelay
 call :test httprelay "%CORE%\..\platform\shared\httprelay.cpp" ws2_32.lib
 exit /b %ERRORLEVEL%
+
+rem The PC setup's identity: made by its code (.NET 3.5), taken by the device's
+rem code, and checked by openssl (with the revocation list) if there is one
+:pcsetup
+set OUT=%TEMP%\pimcx-tests\pcsetup
+set PC=%~dp0..\pcsetup
+if exist "%OUT%\identity" rmdir /s /q "%OUT%\identity"
+if not exist "%OUT%" mkdir "%OUT%"
+"%windir%\Microsoft.NET\Framework\v3.5\csc.exe" /nologo /warnaserror /out:"%OUT%\test_pcsetup.exe" "%~dp0test_pcsetup.cs" "%PC%\Identity.cs" "%PC%\HostSetup.cs" "%PC%\Provisioner.cs" "%PC%\MainForm.cs"
+if errorlevel 1 exit /b 1
+"%OUT%\test_pcsetup.exe" "%OUT%\identity"
+if errorlevel 1 exit /b 1
+cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_identity.exe" "%~dp0test_identity.cpp" "%SHARED%\pairapp.cpp" "%SHARED%\pairserver.cpp" "%CORE%\pairing.cpp" "%CORE%\upnp.cpp" "%CORE%\crypto.cpp" ws2_32.lib advapi32.lib
+if errorlevel 1 exit /b 1
+"%OUT%\test_identity.exe" "%OUT%\identity"
+if errorlevel 1 exit /b 1
+set OPENSSL=%ProgramFiles%\Git\mingw64\bin\openssl.exe
+if not exist "%OPENSSL%" echo openssl not found, chain not checked& exit /b 0
+pushd "%OUT%\identity"
+"%OPENSSL%" x509 -inform DER -in ca.cer -out ..\ca.pem && "%OPENSSL%" crl -inform DER -in ca.crl -out ..\crl.pem && "%OPENSSL%" x509 -inform DER -in device.cer -out ..\device.pem && "%OPENSSL%" verify -x509_strict -crl_check -CAfile ..\ca.pem -CRLfile ..\crl.pem ..\device.pem
+set RESULT=%ERRORLEVEL%
+popd
+exit /b %RESULT%
 
 :test
 set OUT=%TEMP%\pimcx-tests\%1

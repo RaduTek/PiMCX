@@ -48,8 +48,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
   desktop, so M1's result decides how much of the session code is portable.
 - **Pairing:** our own small SSDP/HTTP/SOAP server (`core/upnp`, `core/pairing`, sockets in
-  `platform/shared`). The device has a certificate from the user's own private CA
-  (`tools/make-certs.ps1`), which has to be installed on the PC.
+  `platform/shared`). The device has a certificate from a private CA of its own.
+  `pcsetup/` (`PiMCXSetup.exe`, .NET 3.5) makes it on the Media Center PC, installs the CA there and changes `Mcx2Prov.exe`, which
+  otherwise accepts only Microsoft's certificates. `tools/make-certs.ps1` makes the same files with openssl.
 - **Media, original files (HTTP):** a DirectShow graph with CE's MP4 reader and the BSP's decoders and renderer
   (`platform/ce/graphplayer`). CE chooses its filters by the file extension, which Media Center's URL does not have, so
   `platform/shared/httprelay` offers the file on 127.0.0.1 with a fitting name and adds the DLNA header. The
@@ -93,8 +94,8 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - The commands of the shortcut table for TV, Teletext and the coloured buttons are concluded from their order and letters
   (`core/remote`). Press them to test.
 - Remotes with one Play/Pause button, and a keyboard's: `core/remote` takes it as Play. Choose by the player's state in M6.
-- Does the PC's original `Mcx2Prov.exe` accept our certificate once our CA and its revocation list are
-  installed? SoftSled2's certificates have no revocation list, which is why it needs a patched one.
+- The USB keyboard did nothing in one session on the device while the remote worked, and worked again later without a change. The log
+  shows no error. If it comes back: does CE get the keys at all (Scroll Lock hides the interface)?
 
 ## Out of scope
 - **TV and Recorded TV, for the moment.** The sample recording does not play, and there is no tuner to test the rest. Not known:
