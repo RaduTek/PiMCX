@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
 // scene.h - Media Center's user interface as a tree of visuals ([MS-RRSP2]),
-// with its animations, drawn in software
+// with its animations, as a list of items to draw, or drawn in software
 //
 // Splash feeds it with messages. Not thread-safe: the caller must not draw
 // while Splash::Receive runs.
@@ -64,6 +64,13 @@ public:
     // all: draws everything, for a new frame buffer.
     RasterRect Draw(RasterFrame *frame, bool all);
 
+    // For another renderer, instead of Draw: makes the list of what to draw, from back to
+    // front, for a screen of this size. False: it is the same as the last time.
+    bool Layout(int width, int height);
+    const std::vector<RasterItem> &ItemList() const { return m_items; }
+    unsigned long Background() const { return m_background; }       // 0xAARRGGBB, behind all items
+    void Render(RasterFrame *frame);        // all of that list in software, for comparison
+
     // A video of this size plays below the frame, and its surface is transparent; 0, 0: none
     // any more. Media Center draws nothing for a video before it knows the size.
     void SetVideo(int width, int height);
@@ -96,6 +103,8 @@ private:
     void Stop(SceneAnimation *a, long command, float progress);
     void Apply(SceneAnimation *a, float seconds);
     void Describe(const SceneVisual *v, int depth, std::string *text) const;
+    void MakeItems(int width, int height);
+    void DrawAreas(RasterFrame *frame, const std::vector<RasterRect> &areas);
     void Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha,
         std::vector<RasterGradient> *gradients, int depth);
 

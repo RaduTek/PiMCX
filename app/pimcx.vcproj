@@ -492,6 +492,14 @@
 			>
 		</File>
 		<File
+			RelativePath="..\platform\ce\glrender.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\glrender.h"
+			>
+		</File>
+		<File
 			RelativePath="..\platform\ce\uiplane.h"
 			>
 		</File>

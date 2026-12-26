@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// raster.h - draws scaled, rotated and faded images into a 32-bit frame
+// raster.h - items to draw (scaled, rotated and faded images and rectangles), and
+// drawing them into a 32-bit frame in software
 //
 // Pixels are 0xAARRGGBB with premultiplied alpha, as the UI plane wants them.
 //
@@ -51,13 +52,14 @@ struct RasterMatrix
 class RasterImage
 {
 public:
-    RasterImage() : width(0), height(0), opaque(false), m_refs(1), m_uses(0) {}
+    RasterImage();
     void AddRef() { m_refs++; }
     void Release() { if (--m_refs == 0) delete this; }
 
+    unsigned long id;                       // never used again, for copies kept elsewhere
     int width, height;
     bool opaque;
-    std::vector<unsigned int> pixels;
+    std::vector<unsigned int> pixels;       // do not change once it has been drawn
 
     // The image as the item shows it (without colour, alpha and gradients), if
     // it is scaled the same way every time; NULL if not. One row is as wide as

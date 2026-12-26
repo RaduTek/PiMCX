@@ -477,8 +477,41 @@ static void TestSpace()
     CHECK(w.At(13, 5) == RED);
 }
 
+// What another renderer gets
+static void TestLayout()
+{
+    World w;
+    std::vector<unsigned int> pixels(W * H, 0x12345678);
+    RasterFrame frame = w.frame;
+    string data;
+    int i;
+
+    w.Visual(2, 1, 4, 4, 20, 20);
+    w.Solid(2, RED);
+    for (i = 0; i < 4; i++) data += N(GREEN);
+    w.Image(50, 2, 2, data);
+    w.Image(51, 2, 2, data);
+    w.Visual(3, 1, 10, 10, 30, 30);
+    w.DrawImage(3, 50, 2, 2);
+    CHECK(w.scene.Layout(W, H));
+    CHECK(!w.scene.Layout(W, H));
+    CHECK(w.scene.ItemList().size() == 2 && w.scene.ItemList()[0].image == NULL);
+    CHECK(w.scene.ItemList()[1].image != NULL && w.scene.ItemList()[1].bounds == RasterRect(10, 10, 40, 40));
+    w.Send("Visual", 20, 3, F(11) + F(10) + F(0));
+    CHECK(w.scene.Layout(W, H) && !w.scene.Layout(W, H));
+    i = (int)w.scene.ItemList()[1].image->id;
+    w.DrawImage(3, 51, 2, 2);                           // the same pixels, but another image
+    CHECK(w.scene.Layout(W, H) && (int)w.scene.ItemList()[1].image->id != i);
+    frame.pixels = &pixels[0];
+    w.scene.Render(&frame);
+    w.At(0, 0);
+    CHECK(pixels == w.pixels);
+    CHECK(pixels[12 * W + 12] == GREEN && pixels[5 * W + 5] == RED && pixels[0] == w.scene.Background());
+}
+
 int main()
 {
+    TestLayout();
     TestTree();
     TestSpace();
     TestVideo();

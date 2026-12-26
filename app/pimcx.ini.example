@@ -13,9 +13,11 @@ Wrap=1
 Record=0
 ; 1 or 0 = with or without RDP compression; leave out for the default
 ;Compress=0
-; threads that draw; leave out for one per processor
+; 0 = draw the user interface in software instead of with OpenGL ES
+OpenGL=1
+; threads that draw in software; leave out for one per processor
 ;Threads=1
-; 0 = do not show the user interface on the UI plane
+; 0 = do not show the user interface
 Display=1
 ; 0 = no sounds of the user interface
 Sounds=1

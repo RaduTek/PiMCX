@@ -2,8 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// uiplane.h - follows the scene data and draws it on vc4disp's ARGB UI plane,
-// all in one thread of its own, so that the session never waits for a frame
+// uiplane.h - follows the scene data and draws it above the video, all in one
+// thread of its own, so that the session never waits for a frame
+//
+// With OpenGL ES (glrender) if there is a window for it, up to 60 frames a second,
+// or in software on vc4disp's ARGB UI plane, up to 30.
 //
 #ifndef PIMCX_UIPLANE_H
 #define PIMCX_UIPLANE_H
@@ -13,13 +16,23 @@
 #include <vector>
 #include "../../bsp/include/vc4ovl.h"
 #include "../../core/scene.h"
+#include "glrender.h"
 
 struct UiPlaneStats
 {
     DWORD frames;                           // that had changes
     double drawMs, copyMs, flipMs;          // sums
-    double worstMs;                         // drawing, copying and flipping of one frame
+    double worstMs;                         // of one frame; with OpenGL ES without the flip, which waits for the display
     unsigned long over16, over33;           // frames that took longer, in milliseconds
+    // While something moves: between the starts of frames that follow each other
+    unsigned long intervals;
+    double intervalMs;
+    GlStats gl;
+    // With SetCompare: OpenGL ES against software
+    unsigned long compared;
+    double difference, worstDifference;     // per colour and pixel, 0..255: sum of the averages, worst average
+    double farPixels;                       // worst share of pixels that differ by more than 32
+    unsigned long notDrawn;                 // in all
     DWORD parseMs, longestWaitMs;           // for received data
     // Now
     size_t items, objects, dataBytes, waitingBytes;
@@ -56,6 +69,15 @@ class UiPlane
 public:
     UiPlane();
     ~UiPlane();
+    // Before Start. The window, for OpenGL ES, has to cover the screen; NULL: software
+    void SetWindow(HWND window) { m_window = window; }
+    // Draws in software, too, every so many milliseconds, and compares; 0: does not. Slow.
+    void SetCompare(DWORD every) { m_compare = every; }
+    bool OpenGl() const { return m_gl; }                // after Start
+    const char *GlError() const { return m_glError; }   // why not
+    // The most different pictures that SetCompare has found; false: none
+    bool SaveCompared(const WCHAR *gl, const WCHAR *software);
+
     // From Start to Stop splash and scene belong to the thread, which also calls
     // their hosts. display: false only follows the data. The thread runs even if
     // the plane cannot be created; Error() tells why.
@@ -81,7 +103,10 @@ private:
     struct Packet { std::string data; DWORD time; };
 
     static DWORD WINAPI ThreadProc(LPVOID param);
+    bool StartThread(HANDLE ready);
+    bool CreatePlane(int width, int height);
     void Run();
+    void Compare();
     void Parse();
     void Frame();
     void Copy(const RasterRect &r, int buffer);
@@ -96,7 +121,15 @@ private:
     size_t m_waiting;
     bool m_hello;
     UiPlaneStats m_stats;
-    HANDLE m_thread, m_stop, m_data;
+    HANDLE m_thread, m_stop, m_data, m_ready;   // m_ready: OpenGL ES works, or not
+    HWND m_window;
+    bool m_gl;
+    GlRender m_render;                      // belongs to the thread
+    const char *m_glError;
+    DWORD m_compare, m_compared;
+    std::vector<unsigned int> m_worstGl, m_worstSoftware;
+    double m_worstAverage;
+    double m_lastStart;                     // 0: the frame before had no changes
     DWORD m_threadId;
     HDC m_hdc;
     VC4OVL_INFO m_info;

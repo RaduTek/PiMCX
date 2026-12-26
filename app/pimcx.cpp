@@ -19,6 +19,7 @@
 
 #define MAIN_CLASS          L"PiMcxApp"
 #define ALIVE_MS            5000
+#define COMPARE_MS          1000
 #define CLOSE_TIMEOUT_MS    5000
 #define STATUS_HEIGHT       110
 #define QUIT_MS             15000           // -quit: then the other one is ended by force. After a session CE
@@ -40,6 +41,7 @@ static APPSTATE s_state = APP_WAITING;
 static BOOL s_fNewCredentials;              // have come while connecting with older ones
 static BOOL s_fClosing;
 static BOOL s_fRecord;                      // -record
+static BOOL s_fSoftware;                    // -software
 static int s_exitCode;
 
 //------------------------------------------------------------------------------
@@ -97,6 +99,15 @@ void ShowBlack(void)
     if (fShow) UpdateWindow(s_hBlack);
 }
 
+// After ReadSettings
+static void PrepareDrawing(void)
+{
+    if (s_fSoftware) g_settings.opengl = FALSE;
+    // The black window is there anyway, covers the screen and is shown when the plane is
+    g_plane.SetWindow(g_settings.opengl ? s_hBlack : NULL);
+    g_plane.SetCompare(g_settings.compare ? COMPARE_MS : 0);
+}
+
 //------------------------------------------------------------------------------
 // State
 
@@ -104,6 +115,7 @@ static void Connect(void)
 {
     s_fNewCredentials = FALSE;
     if (!ReadSettings()) return;
+    PrepareDrawing();
     if (s_fRecord) g_settings.record = TRUE;
     RdpDestroy();                           // of an attempt before
     SetState(APP_CONNECTING);
@@ -117,6 +129,7 @@ static void Replay(const WCHAR *file)
     WCHAR path[MAX_PATH];
 
     ReadSettings();                         // for the drawing; without a password it is fine, too
+    PrepareDrawing();
     memset(g_settings.password, 0, sizeof(g_settings.password));
     ExePath(L"pimcx.splash", path);
     if (file[0] != 0) {
@@ -309,8 +322,9 @@ static BOOL CreateWindows(HINSTANCE hInst)
     wc.lpfnWndProc = DefWindowProc;
     wc.hCursor = NULL;
     wc.lpszClassName = L"PiMcxBlack";
-    // Without an owner: it would come to the front together with that
-    if (RegisterClass(&wc)) s_hBlack = CreateWindowEx(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP,
+    // Without an owner: it would come to the front together with that. Disabled: libEGL.dll hides
+    // the surface of a window that others cover, but not of a disabled one, and a video window is above.
+    if (RegisterClass(&wc)) s_hBlack = CreateWindowEx(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP | WS_DISABLED,
         0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), NULL, NULL, hInst, NULL);
     if (s_hBlack == NULL) Log("ERROR no black window (%lu)", GetLastError());
     Layout();
@@ -373,6 +387,7 @@ static void SaveRecording(HINSTANCE hInst)
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
 {
     const WCHAR *replay = wcsstr(cmdLine, L"-replay");
+    const WCHAR *option;
     BOOL fPair = wcsstr(cmdLine, L"-pair") != NULL, fQuit = wcsstr(cmdLine, L"-quit") != NULL;
     HANDLE hRunning = CreateMutex(NULL, FALSE, L"PiMcxApp");
     HWND hWnd;
@@ -390,6 +405,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     LogOpen();
     if (!CreateWindows(hInst)) return 1;
     Log("pimcx built " __DATE__ " " __TIME__);
+    option = wcsstr(cmdLine, L"-software");
+    if (option != NULL) s_fSoftware = TRUE;
+    if (wcsstr(cmdLine, L"-compare") != NULL) g_settings.compare = TRUE;
     InputStart();
     if (LogHr("CoInitializeEx", CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
         SetTimer(g_hMain, TIMER_ALIVE, ALIVE_MS, NULL);

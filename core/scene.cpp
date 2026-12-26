@@ -1220,14 +1220,12 @@ void Scene::SetVideo(int width, int height)
     for (it = m_pools.begin(); it != m_pools.end(); ++it) if (it->second.video) TellVideo(it->first);
 }
 
-RasterRect Scene::Draw(RasterFrame *frame, bool all)
+// The list before goes to m_last
+void Scene::MakeItems(int width, int height)
 {
-    RasterRect screen(0, 0, frame->width, frame->height), changed;
+    RasterRect screen(0, 0, width, height);
     vector<RasterGradient> gradients;
-    vector<RasterRect> areas;
-    size_t i, k, first, n, m;
-    SceneBand band;
-    int height, parts;
+    size_t i, n;
 
     m_last.swap(m_items);
     m_items.clear();
@@ -1243,7 +1241,31 @@ RasterRect Scene::Draw(RasterFrame *frame, bool all)
         n++;
     }
     m_items.resize(n);
+}
 
+bool Scene::Layout(int width, int height)
+{
+    bool same;
+
+    MakeItems(width, height);
+    same = m_background == m_drawnBackground && m_items == m_last;
+    m_drawnBackground = m_background;
+    m_last.clear();
+    return !same;
+}
+
+void Scene::Render(RasterFrame *frame)
+{
+    DrawAreas(frame, vector<RasterRect>(1, RasterRect(0, 0, frame->width, frame->height)));
+}
+
+RasterRect Scene::Draw(RasterFrame *frame, bool all)
+{
+    RasterRect screen(0, 0, frame->width, frame->height), changed;
+    vector<RasterRect> areas;
+    size_t i, first, n, m;
+
+    MakeItems(frame->width, frame->height);
     if (all || m_background != m_drawnBackground) AddArea(&areas, screen);
     else {
         // Skip what is the same at the start and at the end, compare the rest in order
@@ -1262,6 +1284,18 @@ RasterRect Scene::Draw(RasterFrame *frame, bool all)
         }
     }
     m_drawnBackground = m_background;
+    DrawAreas(frame, areas);
+    for (i = 0; i < areas.size(); i++) changed.Add(areas[i]);
+    m_last.clear();
+    return changed;
+}
+
+void Scene::DrawAreas(RasterFrame *frame, const vector<RasterRect> &areas)
+{
+    size_t i, k, first;
+    SceneBand band;
+    int height, parts;
+
     if (m_scratch.empty()) m_scratch.resize(1);
     for (i = 0; i < m_items.size(); i++) {
         for (k = 0; k < areas.size(); k++) {
@@ -1293,10 +1327,7 @@ RasterRect Scene::Draw(RasterFrame *frame, bool all)
         band.scratch = &m_scratch[0];
         if (parts > 1) m_workers->Run(DrawBand, &band, parts);
         else DrawBand(&band, 0);
-        changed.Add(areas[k]);
     }
-    m_last.clear();
-    return changed;
 }
 
 string Scene::Describe() const

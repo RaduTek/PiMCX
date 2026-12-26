@@ -109,6 +109,15 @@ static void LogFrames(const char *when, const UiPlaneStats &s)
     Log("UI %s: %lu frames, on average %.1f ms (draw %.1f, copy %.1f, flip %.1f), worst %.1f ms, %lu over 16 ms, %lu over 33 ms; %u items", when, s.frames,
         (s.drawMs + s.copyMs + s.flipMs) / s.frames, s.drawMs / s.frames, s.copyMs / s.frames, s.flipMs / s.frames,
         s.worstMs, s.over16, s.over33, (unsigned)s.items);
+    if (s.intervals != 0) Log("UI %s: %.1f frames/s while something moves", when, s.intervals * 1000.0 / s.intervalMs);
+    if (g_plane.OpenGl()) {
+        Log("UI %s: %.1f draw calls per frame; %lu images uploaded, %lu KB in %.0f ms; %u textures, %u KB", when,
+            (double)s.gl.draws / s.frames, s.gl.uploads, s.gl.uploadBytes / 1024, s.gl.uploadMs, (unsigned)s.gl.textures,
+            (unsigned)(s.gl.textureBytes / 1024));
+        if (s.notDrawn != 0) Log("ERROR UI: %lu times something could not be drawn completely", s.notDrawn);
+    }
+    if (s.compared != 0) Log("UI %s: %lu pictures compared with software: difference %.3f on average, %.3f at most (of 255); up to %.2f %% of the pixels far off",
+        when, s.compared, s.difference / s.compared, s.worstDifference, s.farPixels * 100);
 }
 
 static UiPlaneStats TakeFrames(void)
@@ -124,6 +133,19 @@ static UiPlaneStats TakeFrames(void)
     s_total.over33 += s.over33;
     if (s.worstMs > s_total.worstMs) s_total.worstMs = s.worstMs;
     s_total.items = s.items;
+    s_total.intervals += s.intervals;
+    s_total.intervalMs += s.intervalMs;
+    s_total.gl.draws += s.gl.draws;
+    s_total.gl.uploads += s.gl.uploads;
+    s_total.gl.uploadBytes += s.gl.uploadBytes;
+    s_total.gl.uploadMs += s.gl.uploadMs;
+    s_total.gl.textures = s.gl.textures;
+    s_total.gl.textureBytes = s.gl.textureBytes;
+    s_total.notDrawn = s.notDrawn;
+    s_total.compared += s.compared;
+    s_total.difference += s.difference;
+    if (s.worstDifference > s_total.worstDifference) s_total.worstDifference = s.worstDifference;
+    if (s.farPixels > s_total.farPixels) s_total.farPixels = s.farPixels;
     if (s.parseMs != 0) Log("UI data: %lu ms of work, waited up to %lu ms", s.parseMs, s.longestWaitMs);
     return s;
 }
@@ -203,7 +225,9 @@ void SessionData(const char *channel, const BYTE *data, size_t size)
             Log("ERROR %s (%lu)", g_plane.Error(), GetLastError());
         if (s_state[i].received == 1 && g_settings.display) {
             if (g_plane.Error()[0] != 0) Log("ERROR %s", g_plane.Error());
-            else Log("UI plane created; Scroll Lock hides and shows it, Ctrl+Alt+Q exits");
+            else if (g_plane.OpenGl()) Log("the UI is drawn with OpenGL ES");
+            else Log("the UI is drawn in software%s%s", g_plane.GlError()[0] != 0 ? ": " : "", g_plane.GlError());
+            if (g_plane.Error()[0] == 0) Log("UI plane created; Scroll Lock hides and shows it, Ctrl+Alt+Q exits");
         }
         g_plane.Receive(data, size);
     } else {
@@ -217,12 +241,22 @@ void SessionConnected(void)
     if (s_session.HasCap("RUI")) SetTimer(g_hMain, TIMER_HELLO, HELLO_MS, NULL);
 }
 
+static void SaveCompared(void)
+{
+    WCHAR gl[MAX_PATH], software[MAX_PATH];
+
+    ExePath(L"compare-gl.bmp", gl);
+    ExePath(L"compare-software.bmp", software);
+    if (g_plane.SaveCompared(gl, software)) Log("the most different pictures are in compare-gl.bmp and compare-software.bmp");
+}
+
 void SessionDisconnected(void)
 {
     s_connectedTick = 0;
     if (g_plane.Running()) {
         TakeFrames();
         g_plane.Stop();
+        if (g_settings.compare) SaveCompared();
     }
     s_soundOut.Stop();
     PlaybackClose();

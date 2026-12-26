@@ -70,6 +70,14 @@ bool RasterMatrix::Invert(RasterMatrix *inverse) const
     return true;
 }
 
+RasterImage::RasterImage()
+    : width(0), height(0), opaque(false), m_refs(1), m_uses(0)
+{
+    static unsigned long s_last;            // all images are made in one thread
+
+    id = ++s_last;
+}
+
 RasterItem::RasterItem()
     : image(NULL), x(0), y(0), width(0), height(0), srcX(0), srcY(0), srcWidth(0), srcHeight(0),
       color(0xFFFFFFFFu), alpha(1), hole(false)

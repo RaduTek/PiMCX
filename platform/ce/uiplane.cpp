@@ -8,6 +8,8 @@
 #include "uiplane.h"
 
 #define FRAME_MS        33
+#define GL_FRAME_MS     16              // while nothing moves; then the display sets the pace
+#define FAR_OFF         32              // see farPixels
 #define PARSE_MS        100             // then a frame is due, even if more data is waiting
 #define STACK_BYTES     (256 * 1024)
 
@@ -101,7 +103,8 @@ DWORD WINAPI DrawWorkers::ThreadProc(LPVOID param)
 }
 
 UiPlane::UiPlane()
-    : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL), m_threadId(0),
+    : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL),
+      m_ready(NULL), m_window(NULL), m_gl(false), m_glError(""), m_compare(0), m_compared(0), m_worstAverage(0), m_lastStart(0), m_threadId(0),
       m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_videoWidth(0),
       m_videoHeight(0), m_error("")
 {
@@ -127,9 +130,43 @@ bool UiPlane::Command(DWORD command, VC4OVL_REQUEST *req)
     return ExtEscape(m_hdc, VC4OVL_ESCAPE, sizeof(*req), (LPCSTR)req, sizeof(m_info), (LPSTR)&m_info) > 0;
 }
 
-bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool display)
+bool UiPlane::CreatePlane(int width, int height)
 {
     VC4OVL_REQUEST req;
+
+    m_hdc = GetDC(NULL);
+    memset(&req, 0, sizeof(req));
+    req.dwFourCC = VC4OVL_FOURCC_ARGB;
+    req.dwWidth = width;
+    req.dwHeight = height;
+    req.dwBuffers = 2;
+    if (Command(VC4OVL_CMD_CREATE, &req) && m_info.pFrame[0] != NULL && m_info.pFrame[1] != NULL) {
+        m_buffers[0] = m_info.pFrame[0];
+        m_buffers[1] = m_info.pFrame[1];
+        m_pitch = m_info.dwPitch;
+        m_pixels.assign((size_t)width * height, 0);
+        m_frame.pixels = &m_pixels[0];
+        return true;
+    }
+    ReleaseDC(NULL, m_hdc);
+    m_hdc = NULL;
+    return false;
+}
+
+bool UiPlane::StartThread(HANDLE ready)
+{
+    m_ready = ready;
+    m_thread = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, &m_threadId);
+    if (m_thread == NULL) return false;
+    // Keyboard and network come first
+    SetThreadPriority(m_thread, THREAD_PRIORITY_BELOW_NORMAL);
+    if (ready != NULL) WaitForSingleObject(ready, INFINITE);
+    return true;
+}
+
+bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool display)
+{
+    HANDLE ready;
 
     if (m_thread != NULL) return true;
     m_splash = splash;
@@ -139,41 +176,36 @@ bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool di
     m_first = true;
     m_shown = false;
     m_before = RasterRect();
-    if (display) {
-        m_hdc = GetDC(NULL);
-        memset(&req, 0, sizeof(req));
-        req.dwFourCC = VC4OVL_FOURCC_ARGB;
-        req.dwWidth = width;
-        req.dwHeight = height;
-        req.dwBuffers = 2;
-        if (Command(VC4OVL_CMD_CREATE, &req) && m_info.pFrame[0] != NULL && m_info.pFrame[1] != NULL) {
-            m_buffers[0] = m_info.pFrame[0];
-            m_buffers[1] = m_info.pFrame[1];
-            m_pitch = m_info.dwPitch;
-            m_pixels.assign((size_t)width * height, 0);
-            m_frame.pixels = &m_pixels[0];
-            m_frame.width = m_frame.stride = width;
-            m_frame.height = height;
-        } else {
-            m_error = "the display driver has not created a UI plane";
-            ReleaseDC(NULL, m_hdc);
-            m_hdc = NULL;
+    m_frame.width = m_frame.stride = width;
+    m_frame.height = height;
+    m_lastStart = 0;
+    m_compared = GetTickCount();
+    m_gl = false;
+    m_glError = "";
+    m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    m_data = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (display && m_window != NULL) {
+        // The context belongs to the thread, so that has to try
+        ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+        if (ready != NULL && StartThread(ready) && !m_gl) {
+            WaitForSingleObject(m_thread, INFINITE);
+            CloseHandle(m_thread);
+            m_thread = NULL;
         }
+        m_ready = NULL;
+        if (ready != NULL) CloseHandle(ready);
+        if (m_thread != NULL) return true;
     }
+    if (display && !CreatePlane(width, height)) m_error = "the display driver has not created a UI plane";
     if (m_buffers[0] != NULL) {
         m_workers.Start(THREAD_PRIORITY_BELOW_NORMAL, m_threads);
         m_scene->SetWorkers(&m_workers);
     }
-    m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
-    m_data = CreateEvent(NULL, FALSE, FALSE, NULL);
-    m_thread = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, &m_threadId);
-    if (m_thread == NULL) {
+    if (!StartThread(NULL)) {
         m_error = "no thread for drawing";
         Stop();
         return false;
     }
-    // Keyboard and network come first
-    SetThreadPriority(m_thread, THREAD_PRIORITY_BELOW_NORMAL);
     return true;
 }
 
@@ -235,7 +267,9 @@ UiPlaneStats UiPlane::TakeStats()
     stats = m_stats;
     stats.waitingBytes = m_waiting;
     m_stats.frames = m_stats.parseMs = m_stats.longestWaitMs = 0;
-    m_stats.over16 = m_stats.over33 = 0;
+    m_stats.over16 = m_stats.over33 = m_stats.intervals = m_stats.compared = 0;
+    m_stats.intervalMs = m_stats.difference = m_stats.worstDifference = m_stats.farPixels = 0;
+    memset(&m_stats.gl, 0, sizeof(m_stats.gl));
     m_stats.drawMs = m_stats.copyMs = m_stats.flipMs = m_stats.worstMs = 0;
     LeaveCriticalSection(&m_lock);
     return stats;
@@ -286,20 +320,99 @@ void UiPlane::Run()
     HANDLE events[2];
     DWORD due = GetTickCount(), now, wait;
 
+    if (m_ready != NULL) {
+        m_gl = m_render.Open(m_window, m_frame.width, m_frame.height);
+        m_glError = m_render.Error();
+        SetEvent(m_ready);
+        if (!m_gl) return;
+    }
     events[0] = m_stop;
     events[1] = m_data;
     for (;;) {
         now = GetTickCount();
         wait = (long)(due - now) > 0 ? due - now : 0;
-        if (WaitForMultipleObjects(2, events, FALSE, wait) == WAIT_OBJECT_0) return;
+        if (WaitForMultipleObjects(2, events, FALSE, wait) == WAIT_OBJECT_0) break;
         Parse();
         now = GetTickCount();
         if ((long)(now - due) < 0) continue;
         Frame();
-        due = now + FRAME_MS;
+        if (m_gl && m_lastStart != 0) {
+            due = GetTickCount();           // Present has waited
+            continue;
+        }
+        due = now + (m_gl ? GL_FRAME_MS : FRAME_MS);
         now = GetTickCount();
         if ((long)(due - now) < 1) due = now + 1;
     }
+    m_render.Close();
+}
+
+// The same items in software. The clock of the session goes on, so frames are lost.
+void UiPlane::Compare()
+{
+    std::vector<unsigned int> gl, software((size_t)m_frame.width * m_frame.height);
+    RasterFrame frame = m_frame;
+    double sum = 0, average;
+    size_t i, far_ = 0;
+    int k, d, most;
+
+    frame.pixels = &software[0];
+    m_render.Read(&gl);
+    m_scene->Render(&frame);
+    for (i = 0; i < gl.size(); i++) {
+        if (gl[i] == software[i]) continue;
+        for (k = most = 0; k < 32; k += 8) {
+            d = (int)((gl[i] >> k) & 255) - (int)((software[i] >> k) & 255);
+            if (d < 0) d = -d;
+            if (d > most) most = d;
+            sum += d;
+        }
+        if (most > FAR_OFF) far_++;
+    }
+    average = sum / 4 / gl.size();
+    EnterCriticalSection(&m_lock);
+    if (average >= m_stats.worstDifference) m_stats.worstDifference = average;
+    if ((double)far_ / gl.size() > m_stats.farPixels) m_stats.farPixels = (double)far_ / gl.size();
+    m_stats.difference += average;
+    m_stats.compared++;
+    LeaveCriticalSection(&m_lock);
+    if (m_worstGl.empty() || average > m_worstAverage) {
+        m_worstAverage = average;
+        m_worstGl.swap(gl);
+        m_worstSoftware.swap(software);
+    }
+    m_compared = GetTickCount();
+}
+
+static bool SavePicture(const WCHAR *path, const std::vector<unsigned int> &pixels, int width, int height)
+{
+    BITMAPFILEHEADER file;
+    BITMAPINFOHEADER info;
+    HANDLE h = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD done, size = (DWORD)pixels.size() * 4;
+    bool ok;
+
+    if (h == INVALID_HANDLE_VALUE) return false;
+    memset(&file, 0, sizeof(file));
+    memset(&info, 0, sizeof(info));
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + size;
+    info.biSize = sizeof(info);
+    info.biWidth = width;
+    info.biHeight = -height;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    ok = WriteFile(h, &file, sizeof(file), &done, NULL) && WriteFile(h, &info, sizeof(info), &done, NULL) &&
+        WriteFile(h, &pixels[0], size, &done, NULL);
+    CloseHandle(h);
+    return ok;
+}
+
+bool UiPlane::SaveCompared(const WCHAR *gl, const WCHAR *software)
+{
+    return m_thread == NULL && !m_worstGl.empty() && SavePicture(gl, m_worstGl, m_frame.width, m_frame.height) &&
+        SavePicture(software, m_worstSoftware, m_frame.width, m_frame.height);
 }
 
 // Handles what has arrived; the answers go out before the next frame
@@ -341,7 +454,7 @@ void UiPlane::Frame()
 {
     VC4OVL_REQUEST req;
     RasterRect changed, area, source;
-    double start = Milliseconds(), drawn, copied, end;
+    double start = Milliseconds(), drawn, copied, end, took;
     bool wanted = m_wanted;
     int width, height;
 
@@ -351,39 +464,71 @@ void UiPlane::Frame()
     LeaveCriticalSection(&m_lock);
     m_scene->SetVideo(width, height);
     m_scene->Tick(GetTickCount());          // also without a plane: the PC waits for animations
-    if (m_buffers[0] == NULL) return;
-    changed = m_scene->Draw(&m_frame, m_first);
+    if (m_buffers[0] == NULL && !m_gl) return;
+    if (m_gl) {
+        if (m_scene->Layout(m_frame.width, m_frame.height) || m_first) {
+            changed = RasterRect(0, 0, m_frame.width, m_frame.height);
+            m_render.Draw(m_scene->ItemList(), m_scene->Background());
+        }
+    }
+    else changed = m_scene->Draw(&m_frame, m_first);
     m_scene->VideoArea(&area, &source);
     EnterCriticalSection(&m_lock);
     m_videoArea = area;
     m_videoSource = source;
     LeaveCriticalSection(&m_lock);
     drawn = Milliseconds();
-    if (!changed.Empty()) {
-        // This buffer has missed the frame before, too
-        area = changed;
-        area.Add(m_before);
-        m_before = changed;
-        Copy(area, m_next);
-        copied = Milliseconds();
-        memset(&req, 0, sizeof(req));
-        req.dwFlags = VC4OVL_FLAG_UI | VC4OVL_FLAG_WAIT;
-        req.dwBuffer = m_next;
-        Command(VC4OVL_CMD_FLIP, &req);
-        m_next ^= 1;
+    if (changed.Empty()) {
+        m_lastStart = 0;
+    } else {
+        copied = drawn;
+        if (m_gl) {
+            if (m_compare != 0 && GetTickCount() - m_compared >= m_compare) Compare();
+            copied = Milliseconds();
+            m_render.Present();
+        } else {
+            // This buffer has missed the frame before, too
+            area = changed;
+            area.Add(m_before);
+            m_before = changed;
+            Copy(area, m_next);
+            copied = Milliseconds();
+            memset(&req, 0, sizeof(req));
+            req.dwFlags = VC4OVL_FLAG_UI | VC4OVL_FLAG_WAIT;
+            req.dwBuffer = m_next;
+            Command(VC4OVL_CMD_FLIP, &req);
+            m_next ^= 1;
+        }
         end = Milliseconds();
+        took = m_gl ? drawn - start : end - start;
         EnterCriticalSection(&m_lock);
         m_stats.frames++;
         m_stats.drawMs += drawn - start;
         m_stats.copyMs += copied - drawn;
         m_stats.flipMs += end - copied;
-        if (end - start > 1000.0 / 60) m_stats.over16++;
-        if (end - start > 1000.0 / 30) m_stats.over33++;
-        if (end - start > m_stats.worstMs) m_stats.worstMs = end - start;
+        if (took > 1000.0 / 60) m_stats.over16++;
+        if (took > 1000.0 / 30) m_stats.over33++;
+        if (took > m_stats.worstMs) m_stats.worstMs = took;
+        if (m_lastStart != 0) {
+            m_stats.intervals++;
+            m_stats.intervalMs += start - m_lastStart;
+        }
+        m_lastStart = start;
+        if (m_gl) {
+            GlStats gl = m_render.TakeStats();
+            m_stats.gl.draws += gl.draws;
+            m_stats.gl.uploads += gl.uploads;
+            m_stats.gl.uploadBytes += gl.uploadBytes;
+            m_stats.gl.uploadMs += gl.uploadMs;
+            m_stats.gl.textures = gl.textures;
+            m_stats.gl.textureBytes = gl.textureBytes;
+            m_stats.notDrawn = m_render.NotDrawn();
+        }
         m_stats.items = m_scene->Items();
         LeaveCriticalSection(&m_lock);
     }
-    if (wanted != m_shown) {
+    // The window for OpenGL ES is shown and hidden by its owner
+    if (!m_gl && wanted != m_shown) {
         memset(&req, 0, sizeof(req));
         req.dwFlags = VC4OVL_FLAG_UI | VC4OVL_FLAG_WAIT;
         req.rcSrc.right = m_frame.width;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds a device project on this PC, without Visual Studio, for quick tests.
 
-    python tools/build.py [project.vcproj] [--rebuild] [--run [options] | --replay [file]]
+    python tools/build.py [project.vcproj] [--rebuild] [--run [options] | --replay [file] [--with=options]]
     python tools/build.py --log
 
 Takes the files and libraries from the .vcproj, the CE 7 compiler from the build
@@ -12,7 +12,8 @@ export in the RaspiCE OS design (PIMCX_SDK). The result is in temp/build/<name>.
 utils/bench.py. Everything after it goes to the program. --log fetches its log to temp/pimcx.log.
 
 --replay lets it draw a recording and prints the frame times. With a file, that is copied to
-the Pi first; without one, the recording that is there is used.
+the Pi first; without one, the recording that is there is used. --with=-software draws without
+OpenGL ES, --with=-compare draws both ways and compares.
 """
 import argparse
 import concurrent.futures
@@ -149,16 +150,17 @@ def fetch_log():
     return path
 
 
-def replay(exe, recording):
+def replay(exe, recording, options):
     if run(exe, None) != 0:
         return 1
     if recording:
         subprocess.run([sys.executable, BENCH, "put", recording, "\\Temp\\pimcx.splash"], check=True)
-    r = subprocess.run([sys.executable, BENCH, "run", "--timeout", "600", "\\Temp\\" + os.path.basename(exe), "-replay"])
+    r = subprocess.run([sys.executable, BENCH, "run", "--timeout", "600", "\\Temp\\" + os.path.basename(exe)] +
+                       options.split() + ["-replay"])
     path = fetch_log()
     with open(path, encoding="mbcs") as f:
         for line in f:
-            if re.search(r"UI (now|in total)|UI data|replay|ERROR|load:", line):
+            if re.search(r"UI (now|in total)|the UI is|compare|replay|ERROR|load:", line):
                 print(line.rstrip())
     print(path)
     return r.returncode
@@ -170,6 +172,7 @@ def main():
     p.add_argument("--rebuild", action="store_true", help="compile everything")
     p.add_argument("--run", nargs=argparse.REMAINDER, help="start it on the Pi")
     p.add_argument("--replay", nargs="?", const="", metavar="FILE", help="draw a recording on the Pi")
+    p.add_argument("--with", dest="options", default="", help="options of the program for --replay")
     p.add_argument("--log", action="store_true", help="only fetch the log")
     a = p.parse_args()
     if a.log:
@@ -179,7 +182,7 @@ def main():
     if exe is None:
         return 1
     if a.replay is not None:
-        return replay(exe, a.replay)
+        return replay(exe, a.replay, a.options)
     return 0 if a.run is None else run(exe, a.run)
 
 

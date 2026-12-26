@@ -19,6 +19,7 @@ $files = @(
     @("$inc/mmalwire.h",  'include/mmalwire.h'),
     @("$inc/vidinfo.h",   'include/vidinfo.h'),
     @("$inc/cirapi.h",    'include/cirapi.h'),
+    @("$inc/eglwindow.h", 'include/eglwindow.h'),
     @("$lib/vcmmal.c",    'vcmmal/vcmmal.c'),
     @("$lib/vidinfo.cpp", 'vcmmal/vidinfo.cpp')
 )

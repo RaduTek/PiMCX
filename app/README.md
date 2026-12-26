@@ -29,7 +29,12 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
 | `-pair` | Pairs again although a PC is known |
 | `-record` | As `Record=1` in `pimcx.ini`, this time |
 | `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends |
+| `-software` | As `OpenGL=0` in `pimcx.ini`, this time. Options go before `-replay` |
+| `-compare` | Draws once a second in software, too, logs how much the pictures differ, and saves the most different ones as `compare-gl.bmp` and `compare-software.bmp` (pictures of your library: keep them private) |
 | `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
+
+The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with
+`EglSetWindowOptions` and `libGLESv2.dll` (`BSP_GLES`). Without them it is drawn in software, at up to 30 frames a second instead of 60.
 
 A second copy only brings the first to the front (exit code 3).
 
@@ -55,8 +60,11 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 | `unknown call` | A call that `core/session` does not know, with its arguments |
 | `connected for N s` | Every 5 s, with the amount of scene data |
 | `*** ShellDisconnect` | Media Center is ending the session; the reasons are listed in MS-DSMN 2.2.1.1 |
+| `the UI is drawn` | With OpenGL ES or in software, and why |
 | `UI plane created` | The driver has the plane and drawing has started |
-| `UI now` | Every 5 s: frames with changes and the time each took; `flip` includes waiting for the display |
+| `UI now` | Every 5 s: frames with changes and the time each took; `flip` includes waiting for the display. With OpenGL ES `worst` and `over` do not count the flip |
+| `frames/s while something moves` | Pictures shown per second, without the pauses in which nothing changes |
+| `draw calls per frame` | OpenGL ES: also images sent to the GPU, and what it holds (32 MB at most) |
 | `keys:` | Time from a key press to the next scene data; a lower limit, because that data can have another reason |
 | `main thread: held up` | Longest time (from 100 ms) that the thread with the RDP control did not handle messages |
 | `load:` | Idle time of each processor and use by this program's threads (from 2 %) since the last such line |

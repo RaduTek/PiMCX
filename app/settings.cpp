@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, "" };
+Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, "" };
 
 void ExePath(const WCHAR *name, WCHAR *path)
 {
@@ -52,6 +52,7 @@ static void Setting(const char *name, const char *value)
     else if (_stricmp(name, "Record") == 0) g_settings.record = atoi(value) != 0;
     else if (_stricmp(name, "Sounds") == 0) g_settings.sounds = atoi(value) != 0;
     else if (_stricmp(name, "Files") == 0) g_settings.files = atoi(value) != 0;
+    else if (_stricmp(name, "OpenGL") == 0) g_settings.opengl = atoi(value) != 0;
     else if (_stricmp(name, "Display") == 0) g_settings.display = atoi(value) != 0;
     else Log("pimcx.ini: unknown setting \"%.32s\" ignored", name);
 }

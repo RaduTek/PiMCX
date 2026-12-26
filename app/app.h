@@ -68,6 +68,8 @@ struct Settings
     int port, width, height;
     int compress;                               // of the RDP connection; -1: as the control wants
     BOOL wrap, record, display, sounds, files;
+    BOOL opengl;                                // FALSE: draws in software
+    BOOL compare;                               // -compare: draws both ways and compares
     char caps[256];                             // "" = SESSION_DEFAULT_CAPS
 };
 extern Settings g_settings;
