@@ -38,6 +38,7 @@ static CHANNELSTATE s_state[CHANNEL_COUNT];
 static volatile DWORD s_connectedTick;
 static FileWriter s_record;         // scene data, for platform/win32/splashdump
 static DWORD s_recorded;
+static BOOL s_fReplay;              // there is no PC: nothing is sent
 
 UiPlane g_plane;                    // while it runs, s_splash and s_scene are its own
 
@@ -45,8 +46,10 @@ UiPlane g_plane;                    // while it runs, s_splash and s_scene are i
 // event.
 static void QueueSend(int channel, const std::string &data)
 {
-    SENDITEM *p = new SENDITEM;
+    SENDITEM *p;
 
+    if (s_fReplay) return;
+    p = new SENDITEM;
     p->channel = channel;
     if (g_settings.wrap && channel != CHANNEL_SPLASH) {
         // CHANNEL_PDU_HEADER, little-endian: message length, flags
@@ -103,9 +106,9 @@ static UiPlaneStats s_total;
 static void LogFrames(const char *when, const UiPlaneStats &s)
 {
     if (s.frames == 0) return;
-    Log("UI %s: %lu frames, on average %.1f ms (draw %.1f, copy %.1f, flip %.1f), worst %.1f ms; %u items", when, s.frames,
+    Log("UI %s: %lu frames, on average %.1f ms (draw %.1f, copy %.1f, flip %.1f), worst %.1f ms, %lu over 16 ms, %lu over 33 ms; %u items", when, s.frames,
         (s.drawMs + s.copyMs + s.flipMs) / s.frames, s.drawMs / s.frames, s.copyMs / s.frames, s.flipMs / s.frames,
-        s.worstMs, (unsigned)s.items);
+        s.worstMs, s.over16, s.over33, (unsigned)s.items);
 }
 
 static UiPlaneStats TakeFrames(void)
@@ -117,6 +120,8 @@ static UiPlaneStats TakeFrames(void)
     s_total.drawMs += s.drawMs;
     s_total.copyMs += s.copyMs;
     s_total.flipMs += s.flipMs;
+    s_total.over16 += s.over16;
+    s_total.over33 += s.over33;
     if (s.worstMs > s_total.worstMs) s_total.worstMs = s.worstMs;
     s_total.items = s.items;
     if (s.parseMs != 0) Log("UI data: %lu ms of work, waited up to %lu ms", s.parseMs, s.longestWaitMs);
@@ -139,6 +144,15 @@ void SessionStart(void)
     s_sounds.Init(&s_soundOut, &s_sessionHost);
     s_splash.SetSink(&s_scene, &s_sounds);
     if (g_settings.sounds && !s_soundOut.Start()) Log("ERROR no thread for sounds (%lu)", GetLastError());
+}
+
+void SessionStartReplay(void)
+{
+    s_fReplay = TRUE;
+    g_settings.record = FALSE;
+    if (g_settings.caps[0] == 0) strcpy(g_settings.caps, SESSION_DEFAULT_CAPS);
+    SessionStart();
+    SessionConnected();
 }
 
 // Records: milliseconds and size (4 bytes each, little-endian), data

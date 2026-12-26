@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Builds a device project on this PC, without Visual Studio, for quick tests.
 
-    python tools/build.py [project.vcproj] [--rebuild] [--run [options]]
+    python tools/build.py [project.vcproj] [--rebuild] [--run [options] | --replay [file]]
+    python tools/build.py --log
 
 Takes the files and libraries from the .vcproj, the CE 7 compiler from the build
 VM's C:\\WINCE700 (WINCE_ROOT, default Z:\\) and headers and libraries from the SDK
 export in the RaspiCE OS design (PIMCX_SDK). The result is in temp/build/<name>.
 
 --run ends the copy on the Pi, replaces it (in \\Temp) and starts it, through CEonPi's
-utils/bench.py. Everything after it goes to the program. See its log with
-    python utils/bench.py get \\Temp\\pimcx.log <file>
+utils/bench.py. Everything after it goes to the program. --log fetches its log to temp/pimcx.log.
+
+--replay lets it draw a recording and prints the frame times. With a file, that is copied to
+the Pi first; without one, the recording that is there is used.
 """
 import argparse
 import concurrent.futures
@@ -135,7 +138,30 @@ def run(exe, options):
     target = "\\Temp\\" + os.path.basename(exe)
     subprocess.run([sys.executable, BENCH, "run", target, "-quit"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     r = subprocess.run([sys.executable, BENCH, "put", exe, target])
+    if options is None:
+        return r.returncode
     return r.returncode or subprocess.run([sys.executable, BENCH, "start", target] + options).returncode
+
+
+def fetch_log():
+    path = os.path.join(ROOT, "temp", "pimcx.log")
+    subprocess.run([sys.executable, BENCH, "get", "\\Temp\\pimcx.log", path], stdout=subprocess.DEVNULL, check=True)
+    return path
+
+
+def replay(exe, recording):
+    if run(exe, None) != 0:
+        return 1
+    if recording:
+        subprocess.run([sys.executable, BENCH, "put", recording, "\\Temp\\pimcx.splash"], check=True)
+    r = subprocess.run([sys.executable, BENCH, "run", "--timeout", "600", "\\Temp\\" + os.path.basename(exe), "-replay"])
+    path = fetch_log()
+    with open(path, encoding="mbcs") as f:
+        for line in f:
+            if re.search(r"UI (now|in total)|UI data|replay|ERROR|load:", line):
+                print(line.rstrip())
+    print(path)
+    return r.returncode
 
 
 def main():
@@ -143,10 +169,17 @@ def main():
     p.add_argument("project", nargs="?", default=os.path.join(ROOT, "app", "pimcx.vcproj"))
     p.add_argument("--rebuild", action="store_true", help="compile everything")
     p.add_argument("--run", nargs=argparse.REMAINDER, help="start it on the Pi")
+    p.add_argument("--replay", nargs="?", const="", metavar="FILE", help="draw a recording on the Pi")
+    p.add_argument("--log", action="store_true", help="only fetch the log")
     a = p.parse_args()
+    if a.log:
+        print(fetch_log())
+        return 0
     exe = build(a.project, a.rebuild)
     if exe is None:
         return 1
+    if a.replay is not None:
+        return replay(exe, a.replay)
     return 0 if a.run is None else run(exe, a.run)
 
 

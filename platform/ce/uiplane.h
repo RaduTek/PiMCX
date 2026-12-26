@@ -19,6 +19,7 @@ struct UiPlaneStats
     DWORD frames;                           // that had changes
     double drawMs, copyMs, flipMs;          // sums
     double worstMs;                         // drawing, copying and flipping of one frame
+    unsigned long over16, over33;           // frames that took longer, in milliseconds
     DWORD parseMs, longestWaitMs;           // for received data
     // Now
     size_t items, objects, dataBytes, waitingBytes;

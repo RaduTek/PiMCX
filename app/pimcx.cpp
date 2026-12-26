@@ -7,8 +7,10 @@
 // Pairs with a Media Center PC and shows its session. See README.md; app.h lists the
 // parts of the program.
 //
-// pimcx [-pair | -quit]
+// pimcx [-pair | -record | -replay [file] | -quit]
 //     -pair   pairs again, although a PC is known
+//     -record as Record=1 in pimcx.ini, this time
+//     -replay shows a recording (default: pimcx.splash) without the PC, logs the frame times and ends
 //     -quit   ends the program that is running; the exit code is 0 when it is gone
 //
 #define _CRT_SECURE_NO_DEPRECATE
@@ -27,6 +29,7 @@ typedef enum {
     APP_WAITING,                            // for the PC's credentials
     APP_CONNECTING,                         // until the PC sends something on a channel
     APP_SESSION,
+    APP_REPLAY,
     APP_ENDED
 } APPSTATE;
 
@@ -36,6 +39,8 @@ static HWND s_hBlack;                       // covers the desktop below the vide
 static APPSTATE s_state = APP_WAITING;
 static BOOL s_fNewCredentials;              // have come while connecting with older ones
 static BOOL s_fClosing;
+static BOOL s_fRecord;                      // -record
+static int s_exitCode;
 
 //------------------------------------------------------------------------------
 // Windows
@@ -43,7 +48,7 @@ static BOOL s_fClosing;
 static void Layout(void)
 {
     RECT rc;
-    BOOL fStatus = s_state != APP_CONNECTING && s_state != APP_SESSION;
+    BOOL fStatus = s_state == APP_WAITING || s_state == APP_ENDED;
     int top;
 
     GetClientRect(g_hMain, &rc);
@@ -99,11 +104,42 @@ static void Connect(void)
 {
     s_fNewCredentials = FALSE;
     if (!ReadSettings()) return;
+    if (s_fRecord) g_settings.record = TRUE;
     RdpDestroy();                           // of an attempt before
     SetState(APP_CONNECTING);
     if (RdpCreate(s_hView) && RdpConnect()) return;
     ShowStatus("Cannot connect");
     SetState(APP_WAITING);
+}
+
+static void Replay(const WCHAR *file)
+{
+    WCHAR path[MAX_PATH];
+
+    ReadSettings();                         // for the drawing; without a password it is fine, too
+    memset(g_settings.password, 0, sizeof(g_settings.password));
+    ExePath(L"pimcx.splash", path);
+    if (file[0] != 0) {
+        wcsncpy(path, file, MAX_PATH - 1);
+        path[MAX_PATH - 1] = 0;
+    }
+    SetState(APP_REPLAY);
+    SessionStartReplay();
+    if (ReplayStart(path)) return;
+    s_exitCode = 1;
+    PostMessage(g_hMain, WM_CLOSE, 0, 0);
+}
+
+static void ReplayData(size_t size, const BYTE *data)
+{
+    if (size != 0) {
+        SessionData(SESSION_CHANNEL_NAMES[CHANNEL_SPLASH], data, size);
+        return;
+    }
+    Log("replay: end");
+    SessionDisconnected();
+    SessionLogSummary();
+    DestroyWindow(g_hMain);
 }
 
 static void Credentials(void)
@@ -161,6 +197,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
             ShowStatus(((std::string *)lParam)->c_str());
             delete (std::string *)lParam;
         }
+        return 0;
+
+    case WM_APP_REPLAY:
+        ReplayData(wParam, (const BYTE *)lParam);
         return 0;
 
     case WM_APP_OPENED:
@@ -332,6 +372,7 @@ static void SaveRecording(HINSTANCE hInst)
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
 {
+    const WCHAR *replay = wcsstr(cmdLine, L"-replay");
     BOOL fPair = wcsstr(cmdLine, L"-pair") != NULL, fQuit = wcsstr(cmdLine, L"-quit") != NULL;
     HANDLE hRunning = CreateMutex(NULL, FALSE, L"PiMcxApp");
     HWND hWnd;
@@ -344,22 +385,30 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
         return 3;
     }
     if (fQuit) return 0;
+    s_fRecord = wcsstr(cmdLine, L"-record") != NULL;
 
     LogOpen();
     if (!CreateWindows(hInst)) return 1;
     Log("pimcx built " __DATE__ " " __TIME__);
     InputStart();
     if (LogHr("CoInitializeEx", CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
-        if (!fPair) Connect();
-        if (!PairStart(fPair)) Log("ERROR no thread for pairing (%lu)", GetLastError());
         SetTimer(g_hMain, TIMER_ALIVE, ALIVE_MS, NULL);
-        InputStartRemote();
-        PlaybackStart();
+        if (replay != NULL) {
+            replay += 7;
+            while (*replay == ' ') replay++;
+            Replay(replay);
+        } else {
+            if (!fPair) Connect();
+            if (!PairStart(fPair)) Log("ERROR no thread for pairing (%lu)", GetLastError());
+            InputStartRemote();
+            PlaybackStart();
+        }
 
         while (GetMessage(&msg, NULL, 0, 0) > 0) {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
+        ReplayStop();
         PlaybackStop();
         PairStop();
         CoUninitialize();
@@ -368,5 +417,5 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     SaveRecording(hInst);
     LogClose();
     CloseHandle(hRunning);
-    return 0;
+    return s_exitCode;
 }

@@ -232,6 +232,10 @@
 			>
 		</File>
 		<File
+			RelativePath=".\replay.cpp"
+			>
+		</File>
+		<File
 			RelativePath=".\settings.cpp"
 			>
 		</File>

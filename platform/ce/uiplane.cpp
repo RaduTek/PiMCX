@@ -235,6 +235,7 @@ UiPlaneStats UiPlane::TakeStats()
     stats = m_stats;
     stats.waitingBytes = m_waiting;
     m_stats.frames = m_stats.parseMs = m_stats.longestWaitMs = 0;
+    m_stats.over16 = m_stats.over33 = 0;
     m_stats.drawMs = m_stats.copyMs = m_stats.flipMs = m_stats.worstMs = 0;
     LeaveCriticalSection(&m_lock);
     return stats;
@@ -376,6 +377,8 @@ void UiPlane::Frame()
         m_stats.drawMs += drawn - start;
         m_stats.copyMs += copied - drawn;
         m_stats.flipMs += end - copied;
+        if (end - start > 1000.0 / 60) m_stats.over16++;
+        if (end - start > 1000.0 / 30) m_stats.over33++;
         if (end - start > m_stats.worstMs) m_stats.worstMs = end - start;
         m_stats.items = m_scene->Items();
         LeaveCriticalSection(&m_lock);

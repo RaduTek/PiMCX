@@ -5,6 +5,7 @@ the portable code is in `core/`, the rest of the device code in `platform/ce` an
 
 ## Build
 - For quick tests on the host PC: `python tools\build.py`; with `--run` it also replaces and starts the program on the Pi.
+  `--replay` measures the drawing with a recording, `--log` fetches the log.
 - Or open `pimcx.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
 
 The Debug configuration does not define `DEBUG`: DirectShow's headers then want the debug `strmbase.lib`, which the SDK (made from a
@@ -26,6 +27,8 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
 | Option | |
 |---|---|
 | `-pair` | Pairs again although a PC is known |
+| `-record` | As `Record=1` in `pimcx.ini`, this time |
+| `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends |
 | `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
 
 A second copy only brings the first to the front (exit code 3).
@@ -35,7 +38,7 @@ After a session has ended, the program has to be started again to connect.
 `pimcx.ini.example` explains the settings; pairing replaces `Host`, `Port`, `User` and `Password` and keeps the others.
 **The folder holds a private key and a password:** delete them from the card after testing.
 
-With `Record=1`, `pimcx.splash` is a recording of the scene data (192 MB at most). After the session a bar at the top of the
+With `Record=1` or `-record`, `pimcx.splash` is a recording of the scene data (192 MB at most). After the session a bar at the top of the
 screen says when it is still being saved; leave the drive in until it is gone. It holds everything Media Center showed, names and
 pictures from the library included: keep it private. `platform\win32\splashdump` prints it or draws it into bitmaps.
 

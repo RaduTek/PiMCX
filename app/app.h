@@ -10,6 +10,7 @@
 // mcsession.cpp   the channels: Media Center's requests, scene data, sounds
 // playback.cpp    music and video
 // appinput.cpp    remote, keyboard, focus
+// replay.cpp      a recording instead of a PC
 // settings.cpp    pimcx.ini
 // applog.cpp      pimcx.log and the log in the window
 //
@@ -33,6 +34,7 @@
 #define WM_APP_OPENED       (WM_APP + 6)    // to PlaybackOpened
 #define WM_APP_MEDIA        (WM_APP + 7)    // to PlaybackEvent
 #define WM_APP_PAIR         (WM_APP + 8)    // from the pairing thread: PAIR_..., value
+#define WM_APP_REPLAY       (WM_APP + 9)    // from the replay: size and address of data; 0 at the end
 
 #define TIMER_ALIVE         1
 #define TIMER_CLOSE         2
@@ -78,6 +80,10 @@ BOOL ReadSettings(void);                        // FALSE: nothing to connect wit
 BOOL PairStart(BOOL fPairAgain);
 void PairStop(void);
 
+//--- replay.cpp
+BOOL ReplayStart(const WCHAR *path);
+void ReplayStop(void);
+
 //--- rdpcontrol.cpp
 BOOL RdpCreate(HWND hView);                     // the control, as large as the window
 void RdpDestroy(void);
@@ -91,6 +97,7 @@ HRESULT RdpSendKeys(int count, VARIANT_BOOL *up, LONG *codes);
 //--- mcsession.cpp
 extern UiPlane g_plane;
 void SessionStart(void);                        // before RdpConnect
+void SessionStartReplay(void);                  // instead of SessionStart and RdpConnect
 void SessionConnected(void);
 void SessionData(const char *channel, const BYTE *data, size_t size);
 void SessionDisconnected(void);
