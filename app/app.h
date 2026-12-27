@@ -11,6 +11,7 @@
 // playback.cpp    music and video
 // appinput.cpp    remote, keyboard, focus
 // replay.cpp      a recording instead of a PC
+// setuptest.cpp   example pages of the setup screens
 // settings.cpp    pimcx.ini
 // applog.cpp      pimcx.log and the log in the window
 //
@@ -85,6 +86,12 @@ void PairStop(void);
 //--- replay.cpp
 BOOL ReplayStart(const WCHAR *path);
 void ReplayStop(void);
+
+//--- setuptest.cpp
+BOOL SetupTestStart(HWND hWindow);              // which covers the screen
+void SetupTestKey(WPARAM key);                  // WM_KEYDOWN
+void SetupTestChar(WPARAM c);                   // WM_CHAR
+void SetupTestStop(void);                       // before the window goes
 
 //--- rdpcontrol.cpp
 BOOL RdpCreate(HWND hView);                     // the control, as large as the window

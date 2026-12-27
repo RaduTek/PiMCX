@@ -7,10 +7,11 @@
 // Pairs with a Media Center PC and shows its session. See README.md; app.h lists the
 // parts of the program.
 //
-// pimcx [-pair | -record | -replay [file] | -quit]
+// pimcx [-pair | -record | -replay [file] | -setuptest | -quit]
 //     -pair   pairs again, although a PC is known
 //     -record as Record=1 in pimcx.ini, this time
 //     -replay shows a recording (default: pimcx.splash) without the PC, logs the frame times and ends
+//     -setuptest shows example pages of the setup screens, for keyboard and remote; Esc ends
 //     -quit   ends the program that is running; the exit code is 0 when it is gone
 //
 #define _CRT_SECURE_NO_DEPRECATE
@@ -31,6 +32,7 @@ typedef enum {
     APP_CONNECTING,                         // until the PC sends something on a channel
     APP_SESSION,
     APP_REPLAY,
+    APP_SETUPTEST,
     APP_ENDED
 } APPSTATE;
 
@@ -143,6 +145,22 @@ static void Replay(const WCHAR *file)
     PostMessage(g_hMain, WM_CLOSE, 0, 0);
 }
 
+static void SetupTest(void)
+{
+    ReadSettings();
+    memset(g_settings.password, 0, sizeof(g_settings.password));
+    SetState(APP_SETUPTEST);
+    if (s_hBlack != NULL) {
+        ShowWindow(s_hBlack, SW_SHOWNA);
+        UpdateWindow(s_hBlack);
+        SetForegroundWindow(g_hMain);
+        SetFocus(g_hMain);
+        if (SetupTestStart(s_hBlack)) return;
+    }
+    s_exitCode = 1;
+    PostMessage(g_hMain, WM_CLOSE, 0, 0);
+}
+
 static void ReplayData(size_t size, const BYTE *data)
 {
     if (size != 0) {
@@ -228,6 +246,16 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         InputRemote(wParam, lParam);
         return 0;
 
+    case WM_KEYDOWN:
+        if (s_state != APP_SETUPTEST) break;
+        SetupTestKey(wParam);
+        return 0;
+
+    case WM_CHAR:
+        if (s_state != APP_SETUPTEST) break;
+        SetupTestChar(wParam);
+        return 0;
+
     case WM_HOTKEY:             // the other way for the keys thread to know
         InputExit();
         return 0;
@@ -281,6 +309,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         SessionStop();
         PlaybackClose();
         RdpDestroy();
+        SetupTestStop();
         if (s_hBlack != NULL) DestroyWindow(s_hBlack);
         s_hBlack = NULL;
         LogWindow(NULL);
@@ -415,6 +444,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
             replay += 7;
             while (*replay == ' ') replay++;
             Replay(replay);
+        } else if (wcsstr(cmdLine, L"-setuptest") != NULL) {
+            SetupTest();
         } else {
             if (!fPair) Connect();
             if (!PairStart(fPair)) Log("ERROR no thread for pairing (%lu)", GetLastError());

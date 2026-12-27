@@ -503,6 +503,50 @@
 			RelativePath="..\platform\ce\uiplane.h"
 			>
 		</File>
+		<File
+			RelativePath="..\core\ui.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\ui.h"
+			>
+		</File>
+		<File
+			RelativePath="..\core\uiart.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\uiart.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\gditext.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\gditext.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\uiexample.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\shared\uiexample.h"
+			>
+		</File>
+		<File
+			RelativePath=".\setuptest.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\netpages.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\netpages.h"
+			>
+		</File>
 	</Files>
 	<Globals>
 	</Globals>

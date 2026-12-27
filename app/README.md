@@ -31,6 +31,7 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
 | `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends |
 | `-software` | As `OpenGL=0` in `pimcx.ini`, this time. Options go before `-replay` |
 | `-compare` | Draws once a second in software, too, logs how much the pictures differ, and saves the most different ones as `compare-gl.bmp` and `compare-software.bmp` (pictures of your library: keep them private) |
+| `-setuptest` | Shows example pages of the setup screens (OpenGL ES only), for keyboard and remote; 1-6 go to a page, Esc ends it (where text is entered it clears that) |
 | `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
 
 The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with

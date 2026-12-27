@@ -16,6 +16,8 @@ call :dslr || exit /b 1
 call :pairing || exit /b 1
 call :session || exit /b 1
 call :scene || exit /b 1
+call :ui || exit /b 1
+call :netpages || exit /b 1
 call :sounds || exit /b 1
 call :rtsp || exit /b 1
 call :player || exit /b 1
@@ -39,6 +41,14 @@ exit /b %ERRORLEVEL%
 
 :scene
 call :test scene "%CORE%\scene.cpp" "%CORE%\raster.cpp" "%CORE%\splash.cpp"
+exit /b %ERRORLEVEL%
+
+:netpages
+call :test netpages "%CORE%\netpages.cpp" "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
+exit /b
+
+:ui
+call :test ui "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
 exit /b %ERRORLEVEL%
 
 :sounds
