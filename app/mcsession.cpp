@@ -216,11 +216,11 @@ static void Record(const BYTE *p, DWORD size)
 // While hidden it only follows the data; the PC waits for the answers
 static bool StartPlane(void)
 {
-    static RasterOverlay *s_volume;
+    static RasterOverlay *s_osd;
 
     if (g_plane.Running()) return true;
-    if (s_volume == NULL) s_volume = VolumeNewOverlay();
-    s_scene.SetOverlay(s_volume);
+    if (s_osd == NULL) s_osd = OsdNew();
+    s_scene.SetOverlay(s_osd);
     if (!g_plane.Start(&s_splash, &s_scene, g_settings.width, g_settings.height, g_settings.display && !s_fHidden)) {
         Log("ERROR %s (%lu)", g_plane.Error(), GetLastError());
         return false;

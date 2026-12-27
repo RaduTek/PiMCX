@@ -55,8 +55,11 @@ The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs
 `EglSetWindowOptions` and `libGLESv2.dll` (`BSP_GLES`). Without them it is drawn in software, at up to 30 frames a second instead of 60.
 
 **Volume and mute** keys change CE's system volume, in 20 steps, and show it at the top right as Media Center does, also above videos
-(`volume.cpp`, `core/volumebar`). The level is kept in the registry (`HKCU\ControlPanel\Volume`), mute is not; the image in `os/` starts with the highest. If CEonPi's
+(`volume.cpp`, `core/osd`). The level is kept in the registry (`HKCU\ControlPanel\Volume`), mute is not; the image in `os/` starts with the highest. If CEonPi's
 `voltray.exe` runs, the keys are its own and nothing is shown here.
+
+**Power** on the remote (or the sleep key of a keyboard) during a session shows a notice at the top left; pressed again while that
+is there (4 s), it ends the session and shows the start screen. The PC does not get the button.
 
 A second copy only brings the first to the front (exit code 3). With `-again` it waits for the end of the first.
 

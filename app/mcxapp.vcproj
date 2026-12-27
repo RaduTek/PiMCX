@@ -518,11 +518,15 @@
 			>
 		</File>
 		<File
-			RelativePath="..\core\volumebar.cpp"
+			RelativePath="panels.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\core\volumebar.h"
+			RelativePath="..\core\osd.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\osd.h"
 			>
 		</File>
 		<File

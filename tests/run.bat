@@ -17,7 +17,7 @@ call :pairing || exit /b 1
 call :session || exit /b 1
 call :scene || exit /b 1
 call :ui || exit /b 1
-call :volume || exit /b 1
+call :osd || exit /b 1
 call :netpages || exit /b 1
 call :flow || exit /b 1
 call :sounds || exit /b 1
@@ -57,8 +57,8 @@ exit /b
 call :test ui "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
 exit /b %ERRORLEVEL%
 
-:volume
-call :test volume "%CORE%\volumebar.cpp" "%CORE%\scene.cpp" "%CORE%\splash.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp" "%SHARED%\gditext.cpp" "user32.lib" "gdi32.lib"
+:osd
+call :test osd "%CORE%\osd.cpp" "%CORE%\scene.cpp" "%CORE%\splash.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp" "%SHARED%\gditext.cpp" "user32.lib" "gdi32.lib"
 exit /b %ERRORLEVEL%
 
 :sounds

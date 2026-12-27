@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// test_volume.cpp - tests for core\volumebar above core\scene. With a file name: saves a picture of it
+// test_osd.cpp - tests for core\osd above core\scene. With a file name: saves a picture of it
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include <stdio.h>
 #include "../core/scene.h"
-#include "../core/volumebar.h"
+#include "../core/osd.h"
 #include "../platform/shared/gditext.h"
 
 static int s_failed;
@@ -26,7 +26,7 @@ public:
 
 private:
     GdiText m_text;
-    VolumeBar m_bar;
+    VolumePanel m_bar;
 };
 
 static void Save(const char *name, const std::vector<unsigned int> &pixels, int width, int height)
@@ -52,7 +52,7 @@ static void TestAt(int width, int height, const char *name)
     size_t i;
 
     scene.SetOverlay(&overlay);
-    overlay.age = VOLUMEBAR_MS;
+    overlay.age = OSD_VOLUME_MS;
     scene.Draw(&frame, true);
     CHECK(scene.Items() == 0);
     before = pixels;
@@ -78,13 +78,48 @@ static void TestAt(int width, int height, const char *name)
     scene.Draw(&frame, false);
     CHECK(scene.Items() == 2);
 
-    overlay.age = VOLUMEBAR_MS - 100;
+    overlay.age = OSD_VOLUME_MS - 100;
     CHECK(!scene.Draw(&frame, false).Empty() && scene.ItemList()[0].alpha < 0.5f);
-    overlay.age = VOLUMEBAR_MS;
+    overlay.age = OSD_VOLUME_MS;
     CHECK(!scene.Draw(&frame, false).Empty() && scene.Items() == 0);
     CHECK(pixels == before);                // nothing is left behind
     scene.SetOverlay(NULL);
     CHECK(!scene.Layout(width, height));
+}
+
+class Notice : public RasterOverlay
+{
+public:
+    Notice() : age(0), m_panel(&m_text, "Press the power button again", "to exit Media Center") {}
+    void Add(std::vector<RasterItem> *items, int width, int height) { m_panel.Add(items, width, height, age); }
+    unsigned long age;
+
+private:
+    GdiText m_text;
+    NoticePanel m_panel;
+};
+
+static void TestNotice(int width, int height, const char *name)
+{
+    Notice notice;
+    Scene scene;
+    std::vector<unsigned int> pixels((size_t)width * height);
+    RasterFrame frame = { &pixels[0], width, height, width };
+    size_t i;
+
+    scene.SetOverlay(&notice);
+    scene.Draw(&frame, true);
+    CHECK(scene.Items() == 3);
+    for (i = 1; i < scene.Items(); i++) {       // the text is inside of the panel, and the lines do not touch
+        const RasterItem &panel = scene.ItemList()[0], &line = scene.ItemList()[i];
+        CHECK(line.x > panel.x + panel.width * 0.03f && line.x + line.width < panel.x + panel.width * 0.97f);
+        CHECK(line.y > panel.y + panel.height * 0.06f && line.y + line.height < panel.y + panel.height * 0.94f);
+    }
+    CHECK(scene.ItemList()[0].bounds.right < width / 2);
+    if (name != NULL) Save((std::string(name) + "-notice.bmp").c_str(), pixels, width, height);
+    notice.age = OSD_NOTICE_MS;
+    CHECK(!scene.Draw(&frame, false).Empty() && scene.Items() == 0);
+    scene.SetOverlay(NULL);
 }
 
 int main(int argc, char **argv)
@@ -92,6 +127,9 @@ int main(int argc, char **argv)
     TestAt(1280, 720, argc > 1 ? argv[1] : NULL);
     TestAt(1920, 1080, NULL);
     TestAt(848, 480, NULL);
-    printf(s_failed ? "test_volume: %d check(s) FAILED\n" : "test_volume: passed\n", s_failed);
+    TestNotice(1280, 720, argc > 1 ? argv[1] : NULL);
+    TestNotice(1920, 1080, NULL);
+    TestNotice(848, 480, NULL);
+    printf(s_failed ? "test_osd: %d check(s) FAILED\n" : "test_osd: passed\n", s_failed);
     return s_failed != 0;
 }

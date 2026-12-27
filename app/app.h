@@ -61,6 +61,7 @@ void ShowBlack(void);
 // Whether keyboard and remote are Media Center's alone: while the user interface
 // is shown. Scroll Lock hides it and gives them back to CE. From any thread.
 BOOL Exclusive(void);
+void ExitMediaCenter(void);                     // to the start screen
 void Reveal(void);                              // Media Center is ready: its picture instead of the setup screens
 
 //--- applog.cpp
@@ -79,8 +80,14 @@ void VolumeStart(void);
 void VolumeStop(void);
 void VolumeKey(int key, LPARAM lParam);         // WM_HOTKEY
 void VolumeTimer(WPARAM timer);
-BOOL VolumeShown(void);                         // from any thread
-RasterOverlay *VolumeNewOverlay(void);          // for one drawing thread
+
+//--- panels.cpp
+void OsdShowVolume(int level, BOOL fMuted);     // for a moment
+void OsdShowNotice(void);                       // that the power button has to be pressed again
+void OsdHideNotice(void);
+BOOL OsdNoticeShown(void);
+BOOL OsdMoves(void);                            // something of it is shown; from any thread
+RasterOverlay *OsdNew(void);                    // for one drawing thread
 
 //--- settings.cpp
 struct Settings

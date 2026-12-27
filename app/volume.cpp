@@ -12,8 +12,7 @@
 //
 #include "app.h"
 #include <mmsystem.h>
-#include "../core/volumebar.h"
-#include "../platform/shared/gditext.h"
+#include "../core/osd.h"
 
 #define KEY             L"ControlPanel\\Volume"
 #define VALUE           L"Volume"
@@ -24,13 +23,13 @@
 #define MOD_KEYUP       0x1000
 #endif
 
-static volatile LONG s_level = VOLUMEBAR_MAX, s_muted, s_shown;       // s_shown: when it was changed, 0: never
+static int s_level = OSD_VOLUME_MAX, s_muted;
 static BOOL s_fKeys, s_fUnsaved;
 static int s_held;                          // hot key
 
 static DWORD ToWave(int level)
 {
-    DWORD w = (DWORD)level * 0xFFFF / VOLUMEBAR_MAX;
+    DWORD w = (DWORD)level * 0xFFFF / OSD_VOLUME_MAX;
 
     return w | (w << 16);
 }
@@ -39,7 +38,7 @@ static int FromWave(DWORD volume)
 {
     DWORD l = LOWORD(volume), r = HIWORD(volume);
 
-    return (int)(((l > r ? l : r) * VOLUMEBAR_MAX + 0x7FFF) / 0xFFFF);
+    return (int)(((l > r ? l : r) * OSD_VOLUME_MAX + 0x7FFF) / 0xFFFF);
 }
 
 static void Apply(void)
@@ -73,15 +72,14 @@ static void Change(int key)
 {
     int level = s_level;
 
-    if (key == HOTKEY_MUTE) InterlockedExchange((LONG *)&s_muted, !s_muted);
+    if (key == HOTKEY_MUTE) s_muted = !s_muted;
     else {
         level += key == HOTKEY_LOUDER ? 1 : -1;
-        InterlockedExchange((LONG *)&s_level, level < 0 ? 0 : level > VOLUMEBAR_MAX ? VOLUMEBAR_MAX : level);
-        InterlockedExchange((LONG *)&s_muted, 0);
+        s_level = level < 0 ? 0 : level > OSD_VOLUME_MAX ? OSD_VOLUME_MAX : level;
+        s_muted = 0;
     }
     Apply();
-    InterlockedExchange((LONG *)&s_shown, (LONG)(GetTickCount() | 1));
-    SetupWake();
+    OsdShowVolume(s_level, s_muted);
     if (key != HOTKEY_MUTE) {
         s_fUnsaved = TRUE;
         SetTimer(g_hMain, TIMER_VOLUME_SAVE, SAVE_MS, NULL);
@@ -104,7 +102,7 @@ void VolumeKey(int key, LPARAM lParam)
 void VolumeTimer(WPARAM timer)
 {
     if (timer == TIMER_VOLUME_SAVE) Save();
-    else if (s_held == 0 || s_level == (s_held == HOTKEY_LOUDER ? VOLUMEBAR_MAX : 0)) Release();
+    else if (s_held == 0 || s_level == (s_held == HOTKEY_LOUDER ? OSD_VOLUME_MAX : 0)) Release();
     else {
         Change(s_held);
         SetTimer(g_hMain, TIMER_VOLUME, REPEAT_MS, NULL);
@@ -130,7 +128,7 @@ void VolumeStart(void)
     }
     if (type == REG_DWORD || waveOutGetVolume((HWAVEOUT)0, &volume) == MMSYSERR_NOERROR) s_level = FromWave(volume);
     Apply();
-    Log("volume: %ld of %d", s_level, VOLUMEBAR_MAX);
+    Log("volume: %d of %d", s_level, OSD_VOLUME_MAX);
 }
 
 void VolumeStop(void)
@@ -146,30 +144,3 @@ void VolumeStop(void)
     UnregisterHotKey(g_hMain, HOTKEY_LOUDER);
     s_fKeys = FALSE;
 }
-
-BOOL VolumeShown(void)
-{
-    LONG shown = s_shown;
-
-    return shown != 0 && GetTickCount() - (DWORD)shown < VOLUMEBAR_MS + 100;     // one picture without it
-}
-
-class CVolumeOverlay : public RasterOverlay
-{
-public:
-    CVolumeOverlay() : m_bar(&m_text) {}
-    void Add(std::vector<RasterItem> *items, int width, int height)
-    {
-        LONG shown = s_shown;
-        DWORD age = GetTickCount() - (DWORD)shown;
-
-        if ((long)age < 0) age = 0;         // the tick is rounded up
-        if (shown != 0) m_bar.Add(items, width, height, s_level, s_muted != 0, age);
-    }
-
-private:
-    GdiText m_text;
-    VolumeBar m_bar;
-};
-
-RasterOverlay *VolumeNewOverlay(void) { return new CVolumeOverlay; }

@@ -183,12 +183,12 @@ static DWORD WINAPI SetupThread(LPVOID)
     SetupFlow flow(&text, &device);
     GlRender render;
     CSoftware software;
-    RasterOverlay *volume = VolumeNewOverlay();
+    RasterOverlay *osd = OsdNew();
     HANDLE events[2];
     bool open = false, gl = false, moves = false, again = false;
     DWORD opened = 0;
 
-    flow.ui.SetOverlay(volume);
+    flow.ui.SetOverlay(osd);
     events[0] = s_hEnd;
     events[1] = s_hItem;
     for (;;) {
@@ -207,7 +207,7 @@ static DWORD WINAPI SetupThread(LPVOID)
         }
         flow.Tick(GetTickCount());
         Handle(&flow);
-        moves = flow.Tick(GetTickCount()) || VolumeShown();
+        moves = flow.Tick(GetTickCount()) || OsdMoves();
         if (!open) continue;
         if (flow.ui.Layout(UI_WIDTH, UI_HEIGHT) || again) {
             if (gl) {
@@ -227,7 +227,7 @@ static DWORD WINAPI SetupThread(LPVOID)
     }
     if (open) render.Close();
     flow.ui.SetOverlay(NULL);
-    delete volume;
+    delete osd;
     return 0;
 }
 

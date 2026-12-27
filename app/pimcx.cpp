@@ -51,6 +51,7 @@ static BOOL s_fNewCredentials;              // have come while connecting with o
 static BOOL s_fConnectAgain;                // as soon as the old connection has ended
 static BOOL s_fRefused;                     // see CheckLogon
 static BOOL s_fPairing;                     // for a new PC
+static BOOL s_fExit;                        // the user has ended the session here
 static BOOL s_fClosing;
 static BOOL s_fRecord;                      // -record
 static BOOL s_fSoftware;                    // -software
@@ -311,6 +312,7 @@ static SetupEnd WhyEnded(BOOL fUsed, std::string *text)
     LONG reason = RdpEndReason();
     char number[80];
 
+    if (s_fExit) return END_CLOSED;
     if (s_fRefused) return END_REFUSED;
     if (SessionEndReason() == 15) return END_CLOSED;
     switch (reason) {
@@ -335,6 +337,14 @@ static SetupEnd WhyEnded(BOOL fUsed, std::string *text)
     return END_OTHER;
 }
 
+void ExitMediaCenter(void)
+{
+    if (s_fClosing || !RdpActive()) return;
+    Log("exit from Media Center: disconnecting");
+    s_fExit = TRUE;
+    RdpDisconnect();
+}
+
 static void Ended(void)
 {
     BOOL fUsed = SessionUsed();
@@ -353,6 +363,8 @@ static void Ended(void)
         return;
     }
     end = WhyEnded(fUsed, &text);
+    s_fExit = FALSE;
+    OsdHideNotice();
     UpdatePc();                             // new credentials may have come
     SetupTell(EVENT_ENDED, text, end);
     ShowSetup();

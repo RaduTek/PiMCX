@@ -149,6 +149,7 @@ static void TestRemote()
     CHECK(RemoteFindKey(0x5B) == RemoteFindCommand(0x0D) && RemoteFindKey(0x5C) == RemoteFindKey(0x5B));
     CHECK(RemoteFindKey(0x26) == NULL && RemoteFindKey(0) == NULL && RemoteFindKey(0x0D) == NULL);
     CHECK(RemoteFindKey(0xB0) != NULL && RemoteFindKey(0xB0)->codes[0] == 0x119);
+    CHECK(RemoteFindKey(0x5F) != NULL && RemoteFindKey(0x5F)->command == REMOTE_POWER);
     CHECK(RemoteFindCommand(0x10)->codes[0] == 0);      // volume: left to CE
 }
 

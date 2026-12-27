@@ -140,12 +140,21 @@ BOOL InputTestKey(WPARAM key)
     return TRUE;
 }
 
+// For this program, not for the PC
+static BOOL PowerButton(const RemoteButton *button)
+{
+    if (button->command != REMOTE_POWER) return FALSE;
+    if (OsdNoticeShown()) ExitMediaCenter();
+    else OsdShowNotice();
+    return TRUE;
+}
+
 void InputRemote(WPARAM what, LPARAM value)
 {
     switch (what) {
     case REMOTE_BUTTON:
         if (s_fTest) Tested((const RemoteButton *)value);
-        else if (Exclusive() && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
+        else if (Exclusive() && !PowerButton((const RemoteButton *)value) && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
         break;
     case REMOTE_UNKNOWN:
         Log("remote: button 0x%02lX is not known", (DWORD)value);

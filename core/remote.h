@@ -12,6 +12,7 @@
 #define PIMCX_REMOTE_H
 
 #define REMOTE_MAX_KEYS     3
+#define REMOTE_POWER        0x0C            // command of a button that is for this program, not for the PC
 
 struct RemoteButton
 {

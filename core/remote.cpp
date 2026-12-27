@@ -26,6 +26,7 @@ static const RemoteButton s_buttons[] = {
     { "9",                    0x09, '9',  false, { 0x0A } },
     { "Clear",                0x0A, 0x1B, false, { 0x01 } },
     { "Enter",                0x0B, 0x0D, false, { 0x1C } },
+    { "Power",                REMOTE_POWER, 0, false, { 0x15E } },
     { "Start (green button)", 0x0D, 0x5B, false, { WIN, ALT, 0x1C } },
     { "Mute",                 0x0E, 0xAD, false, { 0 } },
     { "More info",            0x0F, 0x5D, false, { CTRL, 0x20 } },
@@ -89,6 +90,7 @@ const RemoteButton *RemoteFindKey(unsigned long key)
     switch (key) {
     case 0x5B:                                      // left and right Windows key
     case 0x5C:  return RemoteFindCommand(0x0D);
+    case 0x5F:  return RemoteFindCommand(REMOTE_POWER);     // sleep key
     case 0x5D:  return RemoteFindCommand(0x0F);     // menu key
     case 0xB0:  return RemoteFindCommand(0x1A);     // media keys: next, previous, stop, play/pause
     case 0xB1:  return RemoteFindCommand(0x1B);

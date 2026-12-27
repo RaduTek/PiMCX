@@ -256,13 +256,14 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
         Over(p, 0.75f, 0.88f, 1, Inside(d));
         break;
     case UIART_VOLUME:
-        // A frame of glass, brighter at the left and the top, around a blue area and the dark bar below it
+    case UIART_NOTICE:
+        // A frame of glass, brighter at the left and the top, around a blue area; the volume has a dark bar below it
         d = Box(x, y, w / 2, h / 2, 7);
         t = Clamp(0.5f + (Min(w - px, h - py) - Min(px, py)) / 8);
         Over(p, 1, 1, 1, Inside(d) * (Mix(0.15f, 0.27f, t) + 0.19f * Smooth(-6, 0, d)));
         d = Box(x, y, w / 2 - 10, h / 2 - 10, 4);
         t = Smooth(12, 131, py);
-        if (py < h - 30) Over(p, Mix(0.110f, 0.294f, t), Mix(0.259f, 0.529f, t), Mix(0.435f, 0.741f, t), Inside(d));
+        if (id == UIART_NOTICE || py < h - 30) Over(p, Mix(0.110f, 0.294f, t), Mix(0.259f, 0.529f, t), Mix(0.435f, 0.741f, t), Inside(d));
         else Over(p, 0.063f, 0.147f, 0.257f, Inside(d));
         break;
     case UIART_VOLUME_LEVEL:
@@ -292,7 +293,7 @@ RasterImage *UiArtMake(UiArtId id)
         { 640, 360 }, { 320, 46 }, { 64, 46 }, { 320, 240 }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK },
         { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK },
         { 88, 88 }, { 88, 88 }, { 132, 46 }, { 320, 128 }, { 40, 40 }, { 256, 256 }, { 256, 256 }, { 256, 256 }, { 256, 256 },
-        { 640, 360 }, { 240, 240 }, { 300, 160 }, { 280, 20 }, { 64, 56 }
+        { 640, 360 }, { 240, 240 }, { 300, 160 }, { 280, 20 }, { 64, 56 }, { 740, 160 }
     };
     RasterImage *image = new RasterImage;
     unsigned long random = 12345;
