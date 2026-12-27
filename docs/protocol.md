@@ -76,6 +76,9 @@ Confirmed with `m1rdp` on the Pi, `RUI`=1 and `BIG`=1:
 - The PC never has more than 8 KB (5 channel chunks of 1635 bytes on the wire) unconfirmed, although CE offers a
   receive window of 1.2 MB. So the speed is 8 KB per round trip: about 4 MB/s on a cable (1.5 ms, most of it in the
   Pi), 1.4 MB/s over Wi-Fi. RDP compression and the Pi's processors make no difference.
+  Neither does `OutBufCount` = 24 at the PC's listener (`WinStations\EH-Tcp`): captured after a restart, still 8 KB.
+- CE's RDP control does not notice when the PC is silent or closes the connection with a FIN only. `pimcx` ends the
+  session when nothing at all has come for about 20 s, once Media Center has sent its first heartbeat.
 - Pictures are 0xAARRGGBB in the byte order of the messages (A, R, G, B with `BIG`=1), alpha not premultiplied.
 - The scene is 1365x768, scaled to 1280x720 by a visual near the root. Positions have z = 0, except that a
   page moves back to z = 120 while its menu is open. Rotations

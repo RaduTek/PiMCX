@@ -403,6 +403,11 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         case TIMER_ALIVE:
             if (s_state == APP_CONNECTING && SessionUsed()) s_state = APP_SESSION;
             CheckLogon();
+            if (!s_fClosing && SessionSilent()) {
+                Log("ERROR nothing from the PC any more: disconnecting");
+                RdpDisconnect();
+                break;
+            }
             if (SessionHidden() && SessionUsed() && SessionSeconds() >= REVEAL_S) {
                 Log("Media Center has not said that it is ready: showing it anyway");
                 Reveal();

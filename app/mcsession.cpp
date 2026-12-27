@@ -18,6 +18,7 @@
 #include "../platform/ce/soundout.h"
 
 #define HELLO_MS            10000           // see SessionHello
+#define SILENT_CHECKS       5               // every ALIVE_MS, see SessionSilent
 #define MAX_RECORD_BYTES    (192 * 1024 * 1024)
 #define MAX_RECORD_WAITING  (32 * 1024 * 1024)  // in memory
 #define PDU_HEADER_SIZE     8
@@ -40,6 +41,7 @@ static FileWriter s_record;         // scene data, for platform/win32/splashdump
 static DWORD s_recorded;
 static volatile BOOL s_fHidden;      // draws nothing yet: Media Center is not ready
 static unsigned long s_endReason;
+static int s_silentChecks;                  // since the last data
 static BOOL s_fReplay;              // there is no PC: nothing is sent
 
 UiPlane g_plane;                    // while it runs, s_splash and s_scene are its own
@@ -160,6 +162,7 @@ void SessionStart(void)
 
     memset(s_state, 0, sizeof(s_state));
     s_endReason = 0;
+    s_silentChecks = 0;
     s_total = UiPlaneStats();
     WideCharToMultiByte(CP_ACP, 0, g_settings.host, -1, host, sizeof(host), NULL, NULL);
     settings.hostAddress = host;
@@ -250,6 +253,7 @@ void SessionData(const char *channel, const BYTE *data, size_t size)
     }
     if (s_state[i].received++ == 0) Log("*** first data on %s", channel);
     s_state[i].bytes += (DWORD)size;
+    s_silentChecks = 0;
     if (i == CHANNEL_SPLASH) {
         InputKeyAnswered();
         Record(data, (DWORD)size);
@@ -300,6 +304,15 @@ BOOL SessionUsed(void)
 
     for (i = 0; i < CHANNEL_COUNT; i++) if (s_state[i].received != 0) return TRUE;
     return FALSE;
+}
+
+// The RDP control does not notice that the PC has lost its power or has closed the connection
+// without a word. Media Center sends a heartbeat every 5 s, but not before its shell runs.
+// Counts the checks instead of the time: while this thread hangs, there are none.
+BOOL SessionSilent(void)
+{
+    if (s_connectedTick == 0 || s_session.Heartbeats() == 0) return FALSE;
+    return ++s_silentChecks == SILENT_CHECKS;
 }
 
 // Normally the PC speaks first on splash and we answer. If it waits for us, as

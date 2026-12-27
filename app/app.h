@@ -129,6 +129,7 @@ void SessionDisconnected(void);
 BOOL SessionIsConnected(void);                  // from any thread
 BOOL SessionUsed(void);                         // the PC has sent something on a channel
 DWORD SessionSeconds(void);
+BOOL SessionSilent(void);                       // the PC is gone: ask every ALIVE_MS, TRUE once
 void SessionSend(LPARAM item);
 void SessionHello(void);                        // TIMER_HELLO
 void SessionLogState(void);                     // every some seconds
