@@ -20,15 +20,20 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
    `device.ini`, `device.cer` and `device.key`.
 2. Start it. Without a known PC (`host.ini`) it leads through the setup: type the key that it shows in Media Center under Settings,
    Extenders, Add Extender. The PC then sends its credentials, which are kept in `pimcx.ini`, and the session starts. From then on
-   it connects by itself. The PC sends new credentials each time the program starts.
-3. Media Center covers the screen. **Ctrl+Alt+Q** ends the session and the program, by force after 10 s. **Scroll Lock** hides
-   and shows the picture and gives the keyboard back to Windows CE; the log window is behind it.
+   it connects by itself. The PC sends new credentials, with its address, each time the program starts.
+3. Media Center covers the screen. **Ctrl+Alt+Q** ends the session and the program, by force after 10 s; without a desktop (the image of `os/`) the program then
+   starts again. **Scroll Lock** hides
+   and shows the picture and gives the keyboard back to Windows CE; with a desktop the log window is behind it.
 4. When the session ends, or the PC cannot be reached, the setup screens say why. They try again by themselves if the PC did not answer
-   or the connection was lost, but not after Media Center was closed there.
+   or the connection was lost, at once when the network is back, but not after Media Center was closed there.
+
+The program starts with its logo and what it is doing: waiting for the network, connecting, signing in, starting Media Center (Back
+cancels). Without **connect at the start**, after Back and when Media Center was closed, the same screen has the buttons Connect and
+Settings. Pairing, and connecting after a failure, use the pages of the setup.
 
 The setup screens (`core/setupflow`, drawn by `setupui.cpp`) are used with the arrows, OK and Back. They stay until Media Center says
 that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can show pages that do not react. In the settings:
-- **extender**: connect, whether to do that at the start, set up another PC (the old one stays until the new one has accepted the key),
+- **extender**: connect, whether to do that at the start, replace the PC with another one (there is only one; the old one stays until the new one has accepted the key),
   forget the PC (deletes `host.ini` and the credentials).
 - **network**: IP settings of the wired network, kept in the registry (`Parms/TcpIp` of the adapter) and used at once. Wi-Fi has
   pages (`core/netpages`), but no driver yet.
@@ -48,7 +53,9 @@ that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can sh
 The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with
 `EglSetWindowOptions` and `libGLESv2.dll` (`BSP_GLES`). Without them it is drawn in software, at up to 30 frames a second instead of 60.
 
-A second copy only brings the first to the front (exit code 3).
+A second copy only brings the first to the front (exit code 3). With `-again` it waits for the end of the first.
+
+Started from `\Windows` (in the image), the program keeps its files in `\PiMCX`, otherwise in its own folder.
 
 `pimcx.ini.example` explains the settings; pairing replaces `Host`, `Port`, `User` and `Password` and keeps the others.
 What is chosen in the setup screens is in `settings.ini`, which wins.
@@ -66,6 +73,8 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 | `setup screens shown after` | From the start, or the end of a session, to the first picture |
 | `the setup screens are drawn in software` | Without OpenGL ES, a few pictures a second, and why |
 | `network: IP settings in use` | They have been changed in the setup screens; `the network has changed` follows |
+| `new credentials before the PC has answered` | It may have another address now: connects again at once |
+| `network: address after` | At the start the program waits for an address, for 20 s at most |
 | `*** OnConnected` | The RDP connection works |
 | `ERROR no logon after` | With a wrong password Windows waits at a logon screen. It disconnects after 30 s itself; earlier if there are newer credentials |
 | `*** OnDisconnected: reason=` | 516: the PC cannot be reached. 1: we ended it, 2: the PC did |

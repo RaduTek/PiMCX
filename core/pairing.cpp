@@ -91,6 +91,16 @@ Pairing::Pairing()
 {
 }
 
+string HostName(const string &user, const string &address)
+{
+    size_t i = 3;
+
+    if (user.size() < 3 || (user[0] | 32) != 'm' || (user[1] | 32) != 'c' || (user[2] | 32) != 'x') return address;
+    while (i < user.size() && user[i] >= '0' && user[i] <= '9') i++;
+    if (i == 3 || i + 1 >= user.size() || user[i] != '-') return address;
+    return user.substr(i + 1);
+}
+
 bool Pairing::Init(PairingHost *host, const UpnpIdentity &identity, const string &certificate,
     const string &privateKey)
 {
@@ -265,6 +275,7 @@ string Pairing::Confirm(const string &body)
     out.push_back(std::make_pair(string("DeviceConfirmNonce"), Base64Encode(m_confirmNonce)));
     reply = SoapResponse(UPNP_TRUST_SERVICE, "Confirm", out);
     Reset();
+    m_hosts.clear();                            // one PC: the one before must not send its credentials any more
     AddHost(m_peer);
     m_host->OnPaired(m_peer);
     return reply;

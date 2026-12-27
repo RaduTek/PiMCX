@@ -24,7 +24,8 @@ enum { TAB_EXTENDER, TAB_NETWORK, TAB_SOUND, TAB_PICTURE, TAB_REMOTE, TAB_ABOUT,
 
 SetupFlow::SetupFlow(UiText *text, SetupDevice *device)
     : ui(text), m_device(device), m_network(&ui, device->Network()), m_page(NO_PAGE), m_before(NO_PAGE), m_question(NO_QUESTION),
-      m_noIdentity(false), m_noNetwork(false), m_paired(false), m_preparing(false), m_again(false), m_closed(false), m_end(END_OTHER),
+      m_noIdentity(false), m_noNetwork(false), m_paired(false), m_again(false), m_closed(false),
+      m_wizard(false), m_first(false), m_phase(PHASE_PC), m_end(END_OTHER),
       m_now(0), m_touched(0), m_polled(0), m_back(0)
 {
 }
@@ -38,10 +39,8 @@ void SetupFlow::ShowNoIdentity()
 
     p.symbol = UI_WARNING;
     p.AddBody("This device has no identity yet. Media Center only accepts devices that have one.");
-    p.AddBody("Turn the device off, put its SD card into the PC with Windows Media Center and run PiMCXSetup from the card. Then put the card back.");
+    p.AddBody("Turn the device off (Settings, power), put its SD card into the PC with Windows Media Center and run PiMCXSetup from the card. Then put the card back.");
     p.AddCommand(ID_SETTINGS, "Settings");
-    p.AddCommand(ID_POWER_OFF, "Power off");
-    p.focus = ID_POWER_OFF;
     m_page = NO_IDENTITY;
     ui.Show(p, 1);
 }
@@ -74,6 +73,7 @@ void SetupFlow::ShowPairing(int direction)
     } else {
         p.AddBody("On the PC, open Windows Media Center and choose Tasks, then add extender. Type this key when it asks for it:");
         p.AddCode(m_key);
+        if (m_again && !m_device->Pc().empty()) p.AddBody("The new PC then replaces " + m_device->Pc() + ".");
         p.AddBusy("Waiting for the PC");
     }
     p.AddCommand(ID_SETTINGS, "Settings");
@@ -85,14 +85,18 @@ void SetupFlow::ShowPairing(int direction)
 
 void SetupFlow::ShowConnecting(int direction)
 {
-    UiPage p(UI_WIZARD, "Media Center", m_preparing ? "Starting Media Center" : "Connecting to your PC");
+    static const char *const PHASES[] = { "Waiting for the network", "Connecting to your PC", "Signing in", "Starting Media Center" };
+    UiPage p(m_wizard ? UI_WIZARD : UI_START, "", "");
 
-    if (m_preparing) {
-        p.AddBody("Media Center is preparing this device. The first time this can take a few minutes.");
-        p.AddBusy("Please wait");
+    if (m_wizard) {
+        p.name = "Media Center";
+        p.heading = PHASES[m_phase == PHASE_SIGN_IN ? PHASE_MEDIA_CENTER : m_phase];
+        if (m_first && m_phase >= PHASE_SIGN_IN)
+            p.AddBody("Media Center is preparing this device. The first time this can take a few minutes.");
+        p.AddBusy(m_phase == PHASE_PC ? m_device->Pc() : "Please wait");
+        p.AddCommand(ID_CANCEL, "Cancel");
     }
-    else p.AddBusy(m_device->Pc());
-    p.AddCommand(ID_CANCEL, "Cancel");
+    else p.AddBusy(PHASES[m_phase]);        // Back cancels
     m_page = CONNECTING;
     ui.Show(p, direction);
 }
@@ -132,13 +136,11 @@ void SetupFlow::ShowFailed()
 
 void SetupFlow::ShowHome(int direction)
 {
-    UiPage p(UI_WIZARD, "Media Center", m_closed ? "Media Center was closed" : "Ready to connect");
+    UiPage p(UI_START, "", "");
 
-    p.symbol = UI_ARROW;
-    p.AddBody("This device is set up for the PC " + m_device->Pc() + ".");
-    p.AddCommand(ID_POWER_OFF, "Power off");
-    p.AddCommand(ID_SETTINGS, "Settings");
+    if (m_closed) p.AddBody("Media Center was closed");
     p.AddCommand(ID_CONNECT, "Connect");
+    p.AddCommand(ID_SETTINGS, "Settings");
     p.focus = ID_CONNECT;
     m_page = HOME;
     ui.Show(p, direction);
@@ -177,7 +179,7 @@ void SetupFlow::ShowSettings(int direction, int tab, int focus)
         p.AddBody("Media Center PC: " + pc);
         p.AddItem(ID_CONNECT, "Connect now");
         p.AddCheck(ID_AUTO_CONNECT, "Connect when the device starts", s.autoConnect);
-        p.AddItem(ID_PAIR, "Set up another PC");
+        p.AddItem(ID_PAIR, "Replace with another PC");
         p.AddItem(ID_FORGET, "Forget this PC");
     }
     p.AddTab(ID_TABS + TAB_NETWORK, "network");
@@ -225,7 +227,9 @@ void SetupFlow::ShowRemote(int direction)
 
 void SetupFlow::Connect()
 {
-    m_preparing = false;
+    m_wizard = m_page == PAIRING || m_page == FAILED;
+    if (m_page != FAILED) m_first = m_page == PAIRING;
+    m_phase = PHASE_PC;
     m_again = false;
     ShowConnecting(1);
     m_device->Do(DO_CONNECT);
@@ -265,6 +269,9 @@ void SetupFlow::Event(SetupEvent event, const string &text, int code)
         m_noNetwork = true;
         if (m_page == PAIRING && !m_paired) ShowPairing(0);
         return;
+    case EVENT_NETWORK:
+        if (m_page == FAILED && !ui.DialogOpen() && (m_end == END_LOST || m_end == END_NO_ANSWER)) Connect();
+        return;
     case EVENT_KEY:
         m_noNetwork = false;
         m_paired = text.empty() && !m_key.empty();
@@ -276,14 +283,15 @@ void SetupFlow::Event(SetupEvent event, const string &text, int code)
         // Not away from the settings or a page that the user has chosen
         if (m_page == PAIRING || m_page == FAILED) Connect();
         return;
-    case EVENT_PREPARING:
-        m_preparing = true;
-        if (m_page == CONNECTING) ShowConnecting(0);
+    case EVENT_PHASE:
+        if (m_page != CONNECTING || m_phase == (ConnectPhase)code) return;
+        m_phase = (ConnectPhase)code;
+        ShowConnecting(0);
         return;
     case EVENT_ENDED:
         m_end = (SetupEnd)code;
         m_reason = text;
-        m_preparing = false;
+        if (m_end == END_LOST || m_end == END_CLOSED) m_first = false;
         if (m_page != CONNECTING) return;   // it was cancelled
         m_closed = m_end == END_CLOSED;
         if (m_closed) ShowHome(1);

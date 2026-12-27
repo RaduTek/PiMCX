@@ -39,7 +39,7 @@ public:
     virtual NetworkDevice *Network() = 0;
     virtual SetupSettings Settings() = 0;
     virtual void SetSettings(const SetupSettings &settings) = 0;       // at once, and for the next start
-    virtual std::string Pc() = 0;                       // address of the known one; empty: none
+    virtual std::string Pc() = 0;                       // name of the known one, or its address; empty: none
     virtual std::string About() = 0;                    // lines
     virtual std::string Screen() = 0;                   // resolution
     virtual bool CanExit() = 0;                         // to a desktop
@@ -51,11 +51,20 @@ enum SetupEvent
     EVENT_START,                // first of all
     EVENT_NO_IDENTITY,          // device.ini and its certificate are missing
     EVENT_NO_NETWORK,           // for pairing
+    EVENT_NETWORK,              // it is back, or another one
     EVENT_KEY,                  // text: to be typed on the PC; empty: paired
     EVENT_CREDENTIALS,          // the PC has sent them: DO_CONNECT is possible
-    EVENT_PREPARING,            // connected, Media Center starts
+    EVENT_PHASE,                // of connecting; code: ConnectPhase
     EVENT_ENDED,                // code: SetupEnd; text for the user if END_OTHER
     EVENT_BUTTON                // text: name; code: 1 if it is Back
+};
+
+enum ConnectPhase
+{
+    PHASE_NETWORK,              // no address yet
+    PHASE_PC,
+    PHASE_SIGN_IN,              // the PC has answered
+    PHASE_MEDIA_CENTER          // it starts there
 };
 
 enum SetupEnd
@@ -104,7 +113,9 @@ private:
     NetworkPages m_network;
     Page m_page, m_before;                              // m_before: SETTINGS or REMOTE
     Question m_question;
-    bool m_noIdentity, m_noNetwork, m_paired, m_preparing, m_again, m_closed;
+    bool m_noIdentity, m_noNetwork, m_paired, m_again, m_closed;
+    bool m_wizard, m_first;                             // connecting: after pairing or a failure; for the first time
+    ConnectPhase m_phase;
     std::string m_key, m_reason, m_button, m_state;
     SetupEnd m_end;
     unsigned long m_now, m_touched, m_polled;

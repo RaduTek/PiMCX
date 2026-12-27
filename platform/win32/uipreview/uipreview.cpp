@@ -5,6 +5,7 @@
 // uipreview.cpp - shows core/ui on the PC, with example pages
 //
 // uipreview                 in a window: arrow keys, Enter, Backspace, Esc; 1-6: page
+// uipreview -splash file    makes the boot picture of os/PiMCX: the logo where the start screen has it, on black
 // uipreview -save folder    saves a picture (.bmp) of every page, and of a page and the light on their way
 //
 #define _CRT_SECURE_NO_DEPRECATE
@@ -89,7 +90,8 @@ static int Save(const char *folder)
         "e9[n1-ip-automatic]ded9[n2-ip-manual](192.168.1)9[n3-ip-typing]dddddre9[n4-ip-problem]9e9b9",
         "9[n5-back]r9[t3-sound]e1[x-light-0]1[x-light-1]1[x-light-2]9r9[t4-picture]r9[t5-remote]e9[r1-remote]", "B9[r2-remote-button]",
         "T9r9[t6-about]r9[t7-power]de9[d2-power-off]b9b9[h1-home]",
-        "le9uuuuu9r9d9de9[w1-searching]30[w2-networks]e9(wrongpassword)9[w3-password]ddddddre9[w4-connecting]40[w5-wrong]"
+        "e0[b0-start]1[b0-start-moves]9[b1-connecting]15[b2-signing-in]20[b3-media-center]b9",
+        "re9uuuuu9r9d9de9[w1-searching]30[w2-networks]e9(wrongpassword)9[w3-password]ddddddre9[w4-connecting]40[w5-wrong]"
     };
     GdiText text;
     ExampleDevice device;
@@ -113,7 +115,7 @@ static int Save(const char *folder)
             case 'e': flow.Key(UI_KEY_ENTER); break;
             case 'b': flow.Key(UI_KEY_BACK); break;
             case 'K': flow.Event(EVENT_KEY, "", 0); break;
-            case 'C': device.pc = "192.168.1.20"; flow.Event(EVENT_CREDENTIALS, "", 0); break;
+            case 'C': device.pc = "LIVINGROOM-PC"; flow.Event(EVENT_CREDENTIALS, "", 0); break;
             case 'L': flow.Event(EVENT_ENDED, "", END_LOST); break;
             case 'B': flow.Event(EVENT_BUTTON, "Guide", 0); break;
             case 'T': flow.Event(EVENT_BUTTON, "Back", 1); flow.Event(EVENT_BUTTON, "Back", 1); break;
@@ -135,6 +137,46 @@ static int Save(const char *folder)
         }
     }
     return ok ? 0 : 1;
+}
+
+// The BSP shows it in the middle of the screen. Made for 1920 x 1080: as far below the middle as above it.
+static int SaveSplash(const char *path)
+{
+    const int WIDTH = 1920, HEIGHT = 1080, TOP = 246, LEFT = 720, W = WIDTH - 2 * LEFT, H = HEIGHT - 2 * TOP;
+    std::vector<unsigned int> pixels(WIDTH * HEIGHT);
+    RasterFrame frame = { &pixels[0], WIDTH, HEIGHT, WIDTH };
+    RasterRect all(0, 0, WIDTH, HEIGHT);
+    RasterScratch scratch;
+    BITMAPFILEHEADER file;
+    BITMAPINFOHEADER h = Header();
+    GdiText text;
+    Ui ui(&text);
+    UiPage page(UI_START, "", "");
+    FILE *f;
+    size_t i;
+    int x, y;
+    bool ok = true;
+
+    // When its first page begins to appear, only the logo is there
+    ui.Tick(1000);
+    ui.Show(page, 1);
+    ui.Layout(WIDTH, HEIGHT);
+    RasterFill(&frame, all, ui.Background());
+    for (i = 0; i < ui.ItemList().size(); i++) RasterDraw(&frame, all, ui.ItemList()[i], &scratch);
+    h.biWidth = W;
+    h.biHeight = H;                         // from the bottom
+    h.biBitCount = 24;
+    h.biSizeImage = W * 3 * H;              // W is a multiple of 4
+    memset(&file, 0, sizeof(file));
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(h);
+    file.bfSize = file.bfOffBits + h.biSizeImage;
+    f = fopen(path, "wb");
+    if (f == NULL) return 1;
+    ok = fwrite(&file, sizeof(file), 1, f) == 1 && fwrite(&h, sizeof(h), 1, f) == 1;
+    for (y = H - 1; y >= 0; y--) for (x = 0; x < W; x++)
+        ok = fwrite(&pixels[(TOP + y) * WIDTH + LEFT + x], 3, 1, f) == 1 && ok;
+    return fclose(f) == 0 && ok ? 0 : 1;
 }
 
 //------------------------------------------------------------------------------
@@ -185,7 +227,7 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (wParam < 32 || wParam > 126 || s_flow->Char((char)wParam)) return 0;
         if (wParam == 'p') s_flow->Event(EVENT_KEY, "", 0);         // the PC has accepted the key
         if (wParam == 'c') {                                        // its credentials
-            s_device->pc = "192.168.1.20";
+            s_device->pc = "LIVINGROOM-PC";
             s_flow->Event(EVENT_CREDENTIALS, "", 0);
         }
         return 0;
@@ -215,9 +257,10 @@ int main(int argc, char **argv)
     MSG msg;
 
     if (argc == 3 && strcmp(argv[1], "-save") == 0) return Save(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "-splash") == 0) return SaveSplash(argv[2]);
     s_flow = &flow;
     s_device = &device;
-    if (argc != 2 || strcmp(argv[1], "-new") != 0) device.pc = "192.168.1.20";
+    if (argc != 2 || strcmp(argv[1], "-new") != 0) device.pc = "LIVINGROOM-PC";
     device.Tick(&flow, GetTickCount());
     flow.Tick(GetTickCount());
     if (device.pc.empty()) device.Do(DO_PAIR);

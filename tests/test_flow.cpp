@@ -67,6 +67,23 @@ public:
 
 static bool Shows(const SetupFlow &f, const char *heading) { return f.ui.Page().heading == heading; }
 
+// The start screen, with this text ("": only its buttons)
+static bool Starts(const SetupFlow &f, const char *text)
+{
+    const UiPage &p = f.ui.Page();
+
+    return p.style == UI_START && (*text == 0 ? p.elements[0].text == "Connect" && p.elements[1].text == "Settings" && p.elements.size() == 2 :
+        p.elements[0].text == text);
+}
+
+static bool HasText(const SetupFlow &f, const char *part)
+{
+    size_t i;
+
+    for (i = 0; i < f.ui.Page().elements.size(); i++) if (f.ui.Page().elements[i].text.find(part) != std::string::npos) return true;
+    return false;
+}
+
 static void Press(SetupFlow *f, const char *text)
 {
     UiPage p = f->ui.DialogOpen() ? f->ui.Dialog() : f->ui.Page();
@@ -99,6 +116,7 @@ static void TestFirstStart(void)
     f.Event(EVENT_NO_NETWORK, "", 0);
     CHECK(Shows(f, "Looking for the network"));
     f.Event(EVENT_KEY, "1234 5678", 0);
+    CHECK(!HasText(f, "replaces"));
     CHECK(Shows(f, "Enter this key on your PC") && f.ui.Page().elements[1].text == "1234 5678");
     // A look at the settings; the key is still there
     Press(&f, "Settings");
@@ -111,10 +129,22 @@ static void TestFirstStart(void)
     d.pc = "10.0.0.2";
     f.Event(EVENT_CREDENTIALS, "", 0);
     CHECK(Shows(f, "Connecting to your PC") && d.Did(DO_CONNECT));
-    f.Event(EVENT_PREPARING, "", 0);
-    CHECK(Shows(f, "Starting Media Center"));
+    CHECK(!HasText(f, "first time"));
+    f.Event(EVENT_PHASE, "", PHASE_SIGN_IN);
+    CHECK(Shows(f, "Starting Media Center") && HasText(f, "first time"));
+    f.Event(EVENT_PHASE, "", PHASE_MEDIA_CENTER);
+    CHECK(Shows(f, "Starting Media Center") && HasText(f, "first time"));
+    // Again after a failure, until it has worked
+    f.Event(EVENT_ENDED, "x", END_OTHER);
+    Press(&f, "Try again");
+    f.Event(EVENT_PHASE, "", PHASE_MEDIA_CENTER);
+    CHECK(d.Did(DO_CONNECT) && HasText(f, "first time"));
+    f.Event(EVENT_ENDED, "", END_LOST);
+    Press(&f, "Try again");
+    f.Event(EVENT_PHASE, "", PHASE_MEDIA_CENTER);
+    CHECK(d.Did(DO_CONNECT) && Shows(f, "Starting Media Center") && !HasText(f, "first time"));
     f.Event(EVENT_ENDED, "", END_CLOSED);
-    CHECK(Shows(f, "Media Center was closed") && d.DidNothing());
+    CHECK(Starts(f, "Media Center was closed") && d.DidNothing());
 }
 
 static void TestNoIdentity(void)
@@ -129,10 +159,13 @@ static void TestNoIdentity(void)
     Press(&f, "Settings");
     f.Key(UI_KEY_BACK);
     CHECK(Shows(f, "Prepare the SD card on your PC first"));
+    CHECK(!HasText(f, "Power off"));
+    Press(&f, "Settings");
     Press(&f, "Power off");
     CHECK(f.ui.DialogOpen() && d.DidNothing());
     Press(&f, "Yes");
     CHECK(d.Did(DO_POWER_OFF));
+    f.Key(UI_KEY_BACK);
     // A PC is known, but the files are gone
     d.pc = "10.0.0.2";
     f.Event(EVENT_START, "", 0);
@@ -151,7 +184,15 @@ static void TestConnection(void)
     d.pc = "10.0.0.2";
     f.Tick(1000);
     f.Event(EVENT_START, "", 0);
-    CHECK(Shows(f, "Connecting to your PC") && d.Did(DO_CONNECT));
+    CHECK(Starts(f, "Connecting to your PC") && d.Did(DO_CONNECT));
+    f.Event(EVENT_PHASE, "", PHASE_NETWORK);
+    CHECK(Starts(f, "Waiting for the network"));
+    f.Event(EVENT_PHASE, "", PHASE_PC);
+    CHECK(Starts(f, "Connecting to your PC"));
+    f.Event(EVENT_PHASE, "", PHASE_SIGN_IN);
+    CHECK(Starts(f, "Signing in"));
+    f.Event(EVENT_PHASE, "", PHASE_MEDIA_CENTER);
+    CHECK(Starts(f, "Starting Media Center") && !HasText(f, "first time"));
     f.Event(EVENT_ENDED, "", END_NO_ANSWER);
     CHECK(Shows(f, "The PC does not answer"));
     // By itself after a while, but not while somebody uses the remote
@@ -168,17 +209,29 @@ static void TestConnection(void)
     f.Event(EVENT_ENDED, "", END_LOST);
     f.Tick(62000);
     CHECK(d.Did(DO_CONNECT));
+    // The network is back, which matters only if it was the reason
+    f.Event(EVENT_NETWORK, "", 0);
+    CHECK(d.DidNothing());
+    f.Event(EVENT_ENDED, "", END_NO_ANSWER);
+    f.Event(EVENT_NETWORK, "", 0);
+    CHECK(d.Did(DO_CONNECT) && Shows(f, "Connecting to your PC"));
     // Cancelled: what comes later does not matter
     Press(&f, "Cancel");
-    CHECK(d.Did(DO_DISCONNECT) && Shows(f, "Ready to connect"));
+    CHECK(d.Did(DO_DISCONNECT) && Starts(f, ""));
     f.Event(EVENT_ENDED, "", END_LOST);
     f.Event(EVENT_CREDENTIALS, "", 0);
     f.Tick(200000);
-    CHECK(d.DidNothing() && Shows(f, "Ready to connect"));
+    CHECK(d.DidNothing() && Starts(f, ""));
+    // Back cancels, too, where there is no button
+    Press(&f, "Connect");
+    CHECK(d.Did(DO_CONNECT) && Starts(f, "Connecting to your PC"));
+    f.Key(UI_KEY_BACK);
+    CHECK(d.Did(DO_DISCONNECT) && Starts(f, ""));
     // Refused: a new key
     Press(&f, "Connect");
     CHECK(d.Did(DO_CONNECT));
     f.Event(EVENT_ENDED, "", END_REFUSED);
+    f.Event(EVENT_NETWORK, "", 0);
     f.Tick(300000);
     CHECK(d.DidNothing());
     f.Event(EVENT_CREDENTIALS, "", 0);              // the PC may have started again: it sends new ones then
@@ -187,10 +240,11 @@ static void TestConnection(void)
     Press(&f, "Set up again");
     CHECK(d.Did(DO_PAIR) && Shows(f, "Looking for the network"));
     f.Event(EVENT_KEY, "1", 0);
+    CHECK(HasText(f, "replaces 10.0.0.2"));
     Press(&f, "Cancel");
-    CHECK(d.Did(DO_KEEP_PC) && Shows(f, "Ready to connect"));
+    CHECK(d.Did(DO_KEEP_PC) && Starts(f, ""));
     f.Event(EVENT_KEY, "", 0);
-    CHECK(Shows(f, "Ready to connect"));
+    CHECK(Starts(f, ""));
 }
 
 static void TestSettings(void)
@@ -203,7 +257,7 @@ static void TestSettings(void)
     d.settings.autoConnect = false;
     f.Tick(1000);
     f.Event(EVENT_START, "", 0);
-    CHECK(Shows(f, "Ready to connect") && d.DidNothing());
+    CHECK(Starts(f, "") && d.DidNothing());
     Press(&f, "Settings");
     Press(&f, "Connect when the device starts");
     CHECK(d.settings.autoConnect && d.settings.menuSounds && d.settings.graphics && d.settings.output == SOUND_AUTOMATIC);

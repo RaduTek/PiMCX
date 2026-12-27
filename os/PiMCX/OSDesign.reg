@@ -1,0 +1,9 @@
+;
+; PiMCX OS design: registry
+;
+
+; The extender takes the place of the shell. It starts after the device manager (20)
+; and GWES (30), and keeps its files in \PiMCX on the card.
+[HKEY_LOCAL_MACHINE\init]
+    "Launch70"="pimcx.exe"
+    "Depend70"=hex:14,00,1e,00

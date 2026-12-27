@@ -46,6 +46,7 @@
 #define TIMER_FOCUS         4
 #define TIMER_PRESS         5
 #define TIMER_WIND          6
+#define TIMER_NETWORK       7
 
 //--- pimcx.cpp
 extern HWND g_hMain;
@@ -79,7 +80,9 @@ struct Settings
     char caps[256];                             // "" = SESSION_DEFAULT_CAPS
 };
 extern Settings g_settings;
-void ExePath(const WCHAR *name, WCHAR *path);   // of a file next to the program, MAX_PATH characters
+BOOL HasDesktop(void);                          // FALSE: started instead of one, in the image of os/PiMCX
+void StartAgain(void);                          // another copy, which waits for the end of this one
+void ExePath(const WCHAR *name, WCHAR *path);   // of a file next to the program, or in \PiMCX if that is in the image; MAX_PATH characters
 BOOL ReadSettings(void);                        // FALSE: nothing to connect with
 BOOL WriteChoices(void);                        // settings.ini, what the setup screens can change
 
@@ -88,6 +91,7 @@ BOOL WriteChoices(void);                        // settings.ini, what the setup 
 #define PAIR_CREDENTIALS    2                   // pimcx.ini has been written
 #define PAIR_NO_IDENTITY    3
 #define PAIR_NO_NETWORK     4
+#define PAIR_NETWORK        5                   // it is back, or another one
 BOOL PairStart(BOOL fPairAgain);
 void PairStop(void);
 void PairNetwork(void);                         // the network was away: opens its ports again
@@ -103,7 +107,7 @@ void SetupStop(void);                           // before the window goes
 void SetupShow(BOOL fShow);                     // FALSE: returns when the window is free
 BOOL SetupShown(void);                          // from any thread
 void SetupTell(SetupEvent event, const std::string &text, int code);    // from any thread
-void SetupSetPc(const std::string &address);    // "": none is known
+void SetupSetPc(const std::string &name);       // UTF-8; "": none is known
 void SetupKey(WPARAM key);                      // WM_KEYDOWN
 void SetupChar(WPARAM c);                       // WM_CHAR
 
@@ -173,6 +177,7 @@ void InputWindTimer(void);                      // TIMER_WIND
 void InputCheckFocus(HWND hView);               // the window of the RDP control
 void InputPing(DWORD tick);
 void InputExit(void);                           // as the exit keys
+BOOL InputExitAsked(void);                      // by either
 void InputKeyAnswered(void);
 void InputLogKeys(void);
 

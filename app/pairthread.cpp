@@ -60,6 +60,7 @@ static DWORD WINAPI PairThread(LPVOID)
     WSADATA wsa;
     std::string error, lastError;
     DWORD checked;
+    BOOL fChanged = FALSE;
 
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
     if (!app.Open(Folder(), s_fPairAgain != FALSE)) {
@@ -79,6 +80,7 @@ static DWORD WINAPI PairThread(LPVOID)
         }
         lastError = "";
         app.OnLog("\"" + app.Name() + "\" on " + app.Address() + ", port 3391");
+        if (fChanged && app.Address() != "127.0.0.1") PostMessage(g_hMain, WM_APP_PAIR, PAIR_NETWORK, 0);
         s_fNetwork = FALSE;
         checked = GetTickCount();
         while (!s_fEnd) {
@@ -87,6 +89,7 @@ static DWORD WINAPI PairThread(LPVOID)
             checked = GetTickCount();
             if (!s_fNetwork && PairServer::DefaultAddress() == app.Address()) continue;
             app.OnLog("the network has changed");
+            fChanged = TRUE;
             break;
         }
         app.Stop();

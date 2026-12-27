@@ -38,6 +38,8 @@ public:
     // Whether a key (virtual key; VK_CONTROL and so on: any of the two) is down,
     // which CE does not know for keys that the hook takes
     bool Down(int key) const;
+    // Ctrl+Alt+Q since Start, however short
+    bool ExitPressed() const;
 
 private:
     static DWORD WINAPI HookThread(LPVOID param);

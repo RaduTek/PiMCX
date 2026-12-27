@@ -17,6 +17,11 @@ void ExePath(const WCHAR *name, WCHAR *path)
     WCHAR *p;
 
     GetModuleFileName(NULL, path, MAX_PATH);
+    if (_wcsnicmp(path, L"\\Windows\\", 9) == 0) {
+        // Part of the image (os/PiMCX): PiMCXSetup.exe makes this folder on the card
+        wcscpy(path, L"\\PiMCX\\");
+        CreateDirectory(L"\\PiMCX", NULL);
+    }
     p = wcsrchr(path, L'\\');
     p = (p != NULL) ? p + 1 : path;
     wcsncpy(p, name, MAX_PATH - (p - path));

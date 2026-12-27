@@ -34,6 +34,8 @@ enum UiArtId
     UIART_BIG_ARROW,            // large pale symbols beside the text
     UIART_BIG_CHECK,
     UIART_BIG_WARNING,
+    UIART_START,                // opaque: background of the start screen
+    UIART_BIG_LOGO,             // for it, to be shown at half the size
     UIART_COUNT
 };
 

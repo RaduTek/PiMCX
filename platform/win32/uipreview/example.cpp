@@ -87,7 +87,10 @@ void ExampleDevice::Do(SetupAction action)
     switch (action) {
     case DO_CONNECT:
         m_items.clear();
-        if (answers) Later(2000, EVENT_PREPARING, "", 0);
+        if (answers) {
+            Later(2000, EVENT_PHASE, "", PHASE_SIGN_IN);
+            Later(3300, EVENT_PHASE, "", PHASE_MEDIA_CENTER);
+        }
         else Later(3000, EVENT_ENDED, "", END_NO_ANSWER);
         answers = true;
         break;
@@ -120,7 +123,7 @@ void ExampleDevice::Tick(SetupFlow *flow, unsigned long ms)
         Item item = m_items[i];
         if ((long)(ms - item.due) < 0) continue;
         m_items.erase(m_items.begin() + i);
-        if (item.event == EVENT_PREPARING) inSession = true;
+        if (item.event == EVENT_PHASE && item.code == PHASE_MEDIA_CENTER) inSession = true;
         flow->Event(item.event, item.text, item.code);
         return;
     }

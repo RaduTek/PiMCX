@@ -122,7 +122,7 @@ UPnP descriptions and then calls two SOAP services. Checked against the M0 captu
   authenticators use that base64 text.
 - **Credentials (MS-RXAD):** AcquireNonce, then Advertise, about 13 s after Confirm and again whenever
   the extender reappears. It carries `xsp://<PC>:3390/`, the user name and a password encrypted to the
-  device certificate (RSA-OAEP, SHA-1).
+  device certificate (RSA-OAEP, SHA-1). The user is `Mcx<n>-<name of the PC>`; the setup screens show that name.
 - In the first session after pairing, Media Center can draw its start page long before it reacts: once `ShellIsActive` came 121 s
   after connecting instead of 2 to 3 s. Until then there were no heartbeats, and buttons sent to it (without errors) had no effect.
 - Advertise is signed with the PC's certificate: RSA-PSS (SHA-1, 20-byte salt) over the action name
@@ -202,6 +202,11 @@ calls OpenMedia again within a second, with up to four URLs in this order:
    for MP3, otherwise the answer is 406; the answer names the right mode.
 3. RTSP: converted by the PC. This one worked for each file.
 4. HTTP: for MP4 the original file again.
+
+AVI with MPEG-4 (Xvid) and MP3: the first form works, video as `x-wmf-pf` with the headers in the stream, sound as `MPA/90000`
+(RFC 2250: 4 bytes, then whole MP3 frames; seen with one frame per packet), with fast forward by the PC. Over HTTP Windows CE's AVI reader
+wants the index at the end and reads the whole file first (120 MB: 122 s, Media Center shows its waiting ring), so
+`httprelay` refuses AVI files over 16 MB, for the converted form to be offered (not yet seen with such a file).
 
 An item that is itself an HTTP URL, as from an add-in, is offered in the same order, with its own URL instead of 2 and 4. But Media Center
 looks up the host name and puts the IPv4 address into the URL (seen, and read in `ehReplay.dll` 6.1.7601). The extender never gets

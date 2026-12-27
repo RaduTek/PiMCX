@@ -23,6 +23,7 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
   or recorded data.
 - `pcsetup/`: `PiMCXSetup.exe` for the Media Center PC (C#, .NET 3.5, VS2008): makes the device identity on the SD card and
   makes the PC accept it.
+- `os/`: the OS design of the PiMCX image, which starts `pimcx.exe` instead of a desktop (`os/README.md`).
 - `bsp/`: copies from CEonPi (MPL 2.0; `mmalwire.h` carries Broadcom's BSD licence). **Never edit
   here**; run `tools\sync-bsp.ps1`. `bsp/VERSION.txt` names the CEonPi commit.
 - `tests/`: small sanitised test data and tests.

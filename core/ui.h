@@ -33,7 +33,8 @@ enum UiStyle
 {
     UI_WIZARD,                  // text, options below it, commands at the bottom
     UI_TABS,                    // tabs at the top, below them one centred column that scrolls
-    UI_DIALOG                   // small, above the page that is there
+    UI_DIALOG,                  // small, above the page that is there
+    UI_START                    // the logo on a background of its own; text, what is going on, commands centred below it
 };
 
 enum UiSymbol { UI_NO_SYMBOL, UI_ARROW, UI_CHECK, UI_WARNING };

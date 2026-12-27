@@ -20,6 +20,7 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -32,6 +33,7 @@ SDK = os.environ.get("PIMCX_SDK", os.path.join(
 BIN = os.path.join(WINCE, "sdk", "bin", "i386", "arm")
 INCLUDE = os.path.join(SDK, "Include", "ARMv4I")
 LIB = os.path.join(SDK, "Lib", "ARMv4I")
+IMAGE = os.path.join(ROOT, "os", "PiMCX", "bin")
 BENCH = os.path.join(os.path.dirname(ROOT), "CEonPi", "utils", "bench.py")
 
 # What Visual Studio 2008 passes for Release (its BuildLog.htm)
@@ -49,10 +51,12 @@ def read_project(path):
     root = ET.parse(path).getroot()
     folder = os.path.dirname(os.path.abspath(path))
     release = [c for c in root.iter("Configuration") if c.get("Name").startswith("Release|")][0]
-    libs = []
+    libs, program = [], root.get("Name")
     for tool in release.iter("Tool"):
         if tool.get("Name") == "VCLinkerTool":
             libs = tool.get("AdditionalDependencies", "").split()
+            if tool.get("OutputFile"):
+                program = os.path.splitext(re.split(r"[\\/]", tool.get("OutputFile"))[-1])[0]
     sources = []
     for f in root.iter("File"):
         name = os.path.normpath(os.path.join(folder, f.get("RelativePath")))
@@ -66,7 +70,7 @@ def read_project(path):
                         options.append("/Zc:wchar_t-")
         sources.append((name, options))
     sources.append((os.path.join(ROOT, "tools", "lockit.cpp"), []))
-    return root.get("Name"), sources, libs
+    return program, sources, libs
 
 
 def environment():
@@ -131,6 +135,9 @@ def build(project, rebuild=False):
     if r.returncode != 0:
         print(r.stdout.decode("mbcs", "replace"))
         return None
+    if name == "pimcx":                         # the OS design takes it from there
+        os.makedirs(IMAGE, exist_ok=True)
+        shutil.copy2(exe, IMAGE)
     print("%s: %d of %d files compiled, %d bytes, %.0f s" % (exe, len(todo), len(sources), os.path.getsize(exe), time.time() - start))
     return exe
 
@@ -168,7 +175,7 @@ def replay(exe, recording, options):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("project", nargs="?", default=os.path.join(ROOT, "app", "pimcx.vcproj"))
+    p.add_argument("project", nargs="?", default=os.path.join(ROOT, "app", "mcxapp.vcproj"))
     p.add_argument("--rebuild", action="store_true", help="compile everything")
     p.add_argument("--run", nargs=argparse.REMAINDER, help="start it on the Pi")
     p.add_argument("--replay", nargs="?", const="", metavar="FILE", help="draw a recording on the Pi")

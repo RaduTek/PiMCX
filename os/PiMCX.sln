@@ -1,0 +1,43 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 10.00
+# Visual Studio 2008
+Project("{901F95BB-0EF7-4A93-94B5-A8655FA8CA96}") = "PiMCX", "PiMCX\PiMCX.pbxml", "{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}"
+	ProjectSection(ProjectDependencies) = postProject
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0} = {0B325EF8-F6D8-4822-A76B-9D925E0D08D0}
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11} = {6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "mcxapp", "..\app\mcxapp.vcproj", "{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PiMCXSetup", "..\pcsetup\PiMCXSetup.csproj", "{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		raspi2 ARMV7 Checked|Platform Builder (_TGTCPU) = raspi2 ARMV7 Checked|Platform Builder (_TGTCPU)
+		raspi2 ARMV7 Release|Platform Builder (_TGTCPU) = raspi2 ARMV7 Release|Platform Builder (_TGTCPU)
+		raspi2 ARMV7 Test|Platform Builder (_TGTCPU) = raspi2 ARMV7 Test|Platform Builder (_TGTCPU)
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).ActiveCfg = raspi2 ARMV7 Checked|Platform Builder (_TGTCPU)
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).Build.0 = raspi2 ARMV7 Checked|Platform Builder (_TGTCPU)
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).ActiveCfg = raspi2 ARMV7 Release|Platform Builder (_TGTCPU)
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).Build.0 = raspi2 ARMV7 Release|Platform Builder (_TGTCPU)
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).ActiveCfg = raspi2 ARMV7 Test|Platform Builder (_TGTCPU)
+		{3D1C6B0E-5B7F-4C9A-9A55-7E0D2A4F61C3}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).Build.0 = raspi2 ARMV7 Test|Platform Builder (_TGTCPU)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).ActiveCfg = Release|RaspiCE_Pi2 (ARMv4I)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).Build.0 = Release|RaspiCE_Pi2 (ARMv4I)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).ActiveCfg = Release|RaspiCE_Pi2 (ARMv4I)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).Build.0 = Release|RaspiCE_Pi2 (ARMv4I)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).ActiveCfg = Release|RaspiCE_Pi2 (ARMv4I)
+		{0B325EF8-F6D8-4822-A76B-9D925E0D08D0}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).Build.0 = Release|RaspiCE_Pi2 (ARMv4I)
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).ActiveCfg = Release|Any CPU
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Checked|Platform Builder (_TGTCPU).Build.0 = Release|Any CPU
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).ActiveCfg = Release|Any CPU
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Release|Platform Builder (_TGTCPU).Build.0 = Release|Any CPU
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).ActiveCfg = Release|Any CPU
+		{6C0B2C6E-6E2C-4E0B-9B52-0E6C6F2A7D11}.raspi2 ARMV7 Test|Platform Builder (_TGTCPU).Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

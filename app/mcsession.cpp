@@ -269,7 +269,7 @@ void SessionConnected(void)
 {
     s_fHidden = SetupShown();
     s_connectedTick = GetTickCount() | 1;       // never 0
-    SetupTell(EVENT_PREPARING, "", 0);
+    SetupTell(EVENT_PHASE, "", PHASE_SIGN_IN);
     if (s_session.HasCap("RUI")) SetTimer(g_hMain, TIMER_HELLO, HELLO_MS, NULL);
 }
 

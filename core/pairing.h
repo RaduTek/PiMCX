@@ -27,6 +27,10 @@ struct Experience {
     int port;
 };
 
+// What to call the PC: its name, which is in the account that Media Center makes for the
+// extender ("Mcx1-NAME"), or the address if the account has another form.
+std::string HostName(const std::string &user, const std::string &address);
+
 // The key that the user types in Media Center, "1234-5678". Only the first
 // SETUP_PIN_DIGITS digits, the pin, are secret and used for pairing. Media
 // Center finds the device by the next three, and the last is a check digit.

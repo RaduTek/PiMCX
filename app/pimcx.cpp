@@ -15,6 +15,7 @@
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include "app.h"
+#include "../platform/shared/pairserver.h"
 #include <pm.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,8 +29,11 @@
                                             // needs 5 s to end the process.
 #define QUIT_SAVE_MS        40000           // more, while it only saves a recording
 
+#define AGAIN_S             45              // -again: for the end of the other copy
 #define LOGON_S             60              // normally 1 s; the first time Windows makes the account ready
 #define LOGON_NEW_S         10              // there are newer credentials
+#define NETWORK_S           20              // to get an address after the start
+#define NETWORK_POLL_MS     250
 #define REVEAL_S            180             // Media Center may want something before it says that it is ready
 
 typedef enum {
@@ -40,7 +44,7 @@ typedef enum {
 } APPSTATE;
 
 HWND g_hMain;
-static HWND s_hView, s_hList;
+static HWND s_hView, s_hList;               // no list of the log without a desktop
 static HWND s_hBlack;                       // covers the desktop below the video, see ShowBlack
 static APPSTATE s_state = APP_IDLE;
 static BOOL s_fNewCredentials;              // have come while connecting with older ones
@@ -50,6 +54,7 @@ static BOOL s_fPairing;                     // for a new PC
 static BOOL s_fClosing;
 static BOOL s_fRecord;                      // -record
 static BOOL s_fSoftware;                    // -software
+static DWORD s_networkTick;                 // when waiting for the network began
 static int s_exitCode;
 
 //------------------------------------------------------------------------------
@@ -62,9 +67,9 @@ static void Layout(void)
 
     GetClientRect(g_hMain, &rc);
     // The whole desktop if it leaves room for the log
-    top = min(g_settings.height, rc.bottom * 3 / 4);
+    top = s_hList == NULL ? rc.bottom : min(g_settings.height, rc.bottom * 3 / 4);
     MoveWindow(s_hView, 0, 0, rc.right, top, TRUE);
-    MoveWindow(s_hList, 0, top, rc.right, rc.bottom - top, TRUE);
+    if (s_hList != NULL) MoveWindow(s_hList, 0, top, rc.right, rc.bottom - top, TRUE);
     RdpLayout();
 }
 
@@ -121,17 +126,43 @@ void Reveal(void)
 // The PC that is known, if any. The password is read again for the connection.
 static void UpdatePc(void)
 {
-    char host[128];
+    char host[256], user[256];
 
-    host[0] = 0;
-    if (ReadSettings()) WideCharToMultiByte(CP_ACP, 0, g_settings.host, -1, host, sizeof(host), NULL, NULL);
+    host[0] = user[0] = 0;
+    if (ReadSettings()) {
+        WideCharToMultiByte(CP_UTF8, 0, g_settings.host, -1, host, sizeof(host), NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, g_settings.user, -1, user, sizeof(user), NULL, NULL);
+    }
     memset(g_settings.password, 0, sizeof(g_settings.password));
-    host[sizeof(host) - 1] = 0;
-    SetupSetPc(host);
+    host[sizeof(host) - 1] = user[sizeof(user) - 1] = 0;
+    SetupSetPc(HostName(user, host));
+}
+
+// The program can be ready before the network
+static BOOL WaitForNetwork(void)
+{
+    std::string address = PairServer::DefaultAddress();
+
+    KillTimer(g_hMain, TIMER_NETWORK);
+    if (!address.empty() && address != "0.0.0.0" && address != "127.0.0.1") {
+        if (s_networkTick != 0) Log("network: address after %lu ms", GetTickCount() - s_networkTick);
+    } else if (s_networkTick == 0 || GetTickCount() - s_networkTick < NETWORK_S * 1000) {
+        if (s_networkTick == 0) {
+            s_networkTick = GetTickCount() | 1;
+            SetupTell(EVENT_PHASE, "", PHASE_NETWORK);
+        }
+        if (SetTimer(g_hMain, TIMER_NETWORK, NETWORK_POLL_MS, NULL)) return TRUE;
+    } else {
+        Log("network: no address after %d s", NETWORK_S);
+    }
+    s_networkTick = 0;
+    return FALSE;
 }
 
 static void Connect(void)
 {
+    if (WaitForNetwork()) return;
+    SetupTell(EVENT_PHASE, "", PHASE_PC);
     s_fNewCredentials = s_fConnectAgain = s_fRefused = FALSE;
     if (RdpActive()) {                      // a cancelled one
         s_fConnectAgain = TRUE;
@@ -178,6 +209,8 @@ static void Do(SetupAction action)
     case DO_CONNECT:    Connect(); break;
     case DO_DISCONNECT:
         s_fNewCredentials = s_fConnectAgain = FALSE;
+        KillTimer(g_hMain, TIMER_NETWORK);
+        s_networkTick = 0;
         if (RdpActive()) RdpDisconnect();
         break;
     case DO_PAIR:       Pair(TRUE); break;
@@ -232,6 +265,13 @@ static void Credentials(void)
     s_fPairing = FALSE;
     if (s_state != APP_IDLE) {
         if (SessionUsed()) return;          // read again before the next connection
+        if (s_state == APP_CONNECTING && !SessionIsConnected() && RdpActive()) {
+            // The PC is there, but does not answer: it may have another address now
+            Log("new credentials before the PC has answered: connecting again with them");
+            s_fConnectAgain = TRUE;
+            RdpDisconnect();
+            return;
+        }
         Log("new credentials, for another attempt if this one fails");
         s_fNewCredentials = TRUE;
         return;
@@ -256,6 +296,7 @@ static void PairEvent(WPARAM what, std::string *text)
     case PAIR_CREDENTIALS:  Credentials(); break;
     case PAIR_NO_IDENTITY:  SetupTell(EVENT_NO_IDENTITY, "", 0); break;
     case PAIR_NO_NETWORK:   SetupTell(EVENT_NO_NETWORK, "", 0); break;
+    case PAIR_NETWORK:      SetupTell(EVENT_NETWORK, "", 0); break;
     case PAIR_KEY:
         SetupTell(EVENT_KEY, *text, 0);
         delete text;
@@ -400,6 +441,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         case TIMER_WIND:  InputWindTimer(); break;
         case TIMER_FOCUS: InputCheckFocus(s_hView); break;
         case TIMER_HELLO: SessionHello(); break;
+        case TIMER_NETWORK: Connect(); break;
         case TIMER_ALIVE:
             if (s_state == APP_CONNECTING && SessionUsed()) s_state = APP_SESSION;
             CheckLogon();
@@ -437,6 +479,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_FOCUS);
         KillTimer(hWnd, TIMER_PRESS);
         KillTimer(hWnd, TIMER_WIND);
+        KillTimer(hWnd, TIMER_NETWORK);
         InputStopRemote();
         SetupStop();
         SessionStop();
@@ -451,27 +494,30 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
     return DefWindowProc(hWnd, msg, wParam, lParam);
 }
 
+// They are not visible yet, see ShowMain
 static BOOL CreateWindows(HINSTANCE hInst)
 {
+    BOOL fDesktop = HasDesktop();
     WNDCLASS wc;
     RECT rc;
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = MainProc;
     wc.hInstance = hInst;
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hCursor = fDesktop ? LoadCursor(NULL, IDC_ARROW) : NULL;
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = MAIN_CLASS;
     if (!RegisterClass(&wc)) return FALSE;
 
-    SystemParametersInfo(SPI_GETWORKAREA, 0, &rc, 0);
-    g_hMain = CreateWindow(wc.lpszClassName, L"PiMCX", WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, rc.left, rc.top,
-        rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hInst, NULL);
+    if (fDesktop) SystemParametersInfo(SPI_GETWORKAREA, 0, &rc, 0);
+    else SetRect(&rc, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    g_hMain = CreateWindow(wc.lpszClassName, L"PiMCX", (fDesktop ? WS_CAPTION | WS_SYSMENU : WS_POPUP) | WS_CLIPCHILDREN,
+        rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hInst, NULL);
     if (g_hMain == NULL) return FALSE;
     s_hView = CreateWindow(L"STATIC", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, g_hMain, NULL, hInst, NULL);
-    s_hList = CreateWindow(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
+    if (fDesktop) s_hList = CreateWindow(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
         0, 0, 0, 0, g_hMain, NULL, hInst, NULL);
-    if (s_hView == NULL || s_hList == NULL) return FALSE;
+    if (s_hView == NULL || (fDesktop && s_hList == NULL)) return FALSE;
     LogWindow(s_hList);
     wc.lpfnWndProc = DefWindowProc;
     wc.hCursor = NULL;
@@ -482,13 +528,35 @@ static BOOL CreateWindows(HINSTANCE hInst)
         0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), NULL, NULL, hInst, NULL);
     if (s_hBlack == NULL) Log("ERROR no black window (%lu)", GetLastError());
     Layout();
+    return TRUE;
+}
+
+// After the setup screens, which cover it
+static void ShowMain(void)
+{
     ShowWindow(g_hMain, SW_SHOW);
     UpdateWindow(g_hMain);
-    return TRUE;
+    if (!HasDesktop()) {                    // CE shows an arrow in the middle of the screen, also without a mouse
+        SetCursorPos(GetSystemMetrics(SM_CXSCREEN) - 1, GetSystemMetrics(SM_CYSCREEN) - 1);
+        SetCursor(NULL);
+    }
 }
 
 //------------------------------------------------------------------------------
 // Start and end
+
+BOOL HasDesktop(void) { return FindWindow(L"HHTaskBar", NULL) != NULL; }
+
+void StartAgain(void)
+{
+    WCHAR path[MAX_PATH];
+    PROCESS_INFORMATION pi;
+
+    GetModuleFileName(NULL, path, MAX_PATH);
+    if (!CreateProcess(path, L"-again", NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi)) return;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
 
 static HWND FindRunning(void)
 {
@@ -544,10 +612,19 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     const WCHAR *option;
     BOOL fPair = wcsstr(cmdLine, L"-pair") != NULL, fQuit = wcsstr(cmdLine, L"-quit") != NULL;
     HANDLE hRunning = CreateMutex(NULL, FALSE, L"PiMcxApp");
+    BOOL fRunning = GetLastError() == ERROR_ALREADY_EXISTS;
+    WSADATA wsa;
     HWND hWnd;
     MSG msg;
+    int i;
 
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    for (i = 0; fRunning && i < AGAIN_S * 10 && wcsstr(cmdLine, L"-again") != NULL; i++) {
+        CloseHandle(hRunning);
+        Sleep(100);
+        hRunning = CreateMutex(NULL, FALSE, L"PiMcxApp");
+        fRunning = GetLastError() == ERROR_ALREADY_EXISTS;
+    }
+    if (fRunning) {
         if (fQuit) return Quit();
         hWnd = FindRunning();
         if (hWnd != NULL) SetForegroundWindow(hWnd);
@@ -556,6 +633,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     if (fQuit) return 0;
     s_fRecord = wcsstr(cmdLine, L"-record") != NULL;
 
+    WSAStartup(MAKEWORD(2, 2), &wsa);
     LogOpen();
     if (!CreateWindows(hInst)) return 1;
     Log("pimcx built " __DATE__ " " __TIME__);
@@ -568,6 +646,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
         if (replay != NULL) {
             replay += 7;
             while (*replay == ' ') replay++;
+            ShowMain();
             Replay(replay);
         } else {
             if (s_hBlack == NULL || !SetupStart(s_hBlack)) Log("ERROR no setup screens (%lu)", GetLastError());
@@ -575,6 +654,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
             if (s_fSoftware) g_settings.opengl = FALSE;
             SetupTell(EVENT_START, "", fPair);
             ShowSetup();
+            ShowMain();
             Pair(fPair);
             InputStartRemote();
             PlaybackStart();
@@ -592,6 +672,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     InputStop();
     SaveRecording(hInst);
     LogClose();
+    if (InputExitAsked() && !HasDesktop()) StartAgain();
     CloseHandle(hRunning);
     return s_exitCode;
 }

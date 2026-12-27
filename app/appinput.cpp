@@ -276,7 +276,7 @@ static DWORD WINAPI KeysThread(LPVOID)
     BOOL fScroll = FALSE, fNow, fKey = FALSE;
     int i;
 
-    while (!s_fExitKeys && (!Pressed(VK_CONTROL) || !Pressed(VK_MENU) || !Pressed('Q'))) {
+    while (!s_fExitKeys && !s_remote.ExitPressed() && (!Pressed(VK_CONTROL) || !Pressed(VK_MENU) || !Pressed('Q'))) {
         fNow = Pressed(VK_SCROLL);
         if (fNow && !fScroll) g_plane.Show(!g_plane.Visible());
         fScroll = fNow;
@@ -289,17 +289,20 @@ static DWORD WINAPI KeysThread(LPVOID)
             !PostMessage(g_hMain, WM_APP_PING, 0, (LPARAM)GetTickCount())) InterlockedExchange((LONG *)&s_fPinged, 0);
         if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
     }
+    s_fExitKeys = TRUE;
     s_remote.Capture(NULL);
     g_plane.Show(false);
     PostMessage(g_hMain, WM_CLOSE, 0, 0);
     for (i = 0; i < EXIT_MS / KEYS_MS; i++) if (WaitForSingleObject(s_hKeysEnd, KEYS_MS) != WAIT_TIMEOUT) return 0;
     // Nobody reacts
+    if (!HasDesktop()) StartAgain();
     LogWaitWritten(2000);
     TerminateProcess(GetCurrentProcess(), 1);
     return 0;
 }
 
 void InputExit(void) { s_fExitKeys = TRUE; }
+BOOL InputExitAsked(void) { return s_fExitKeys; }
 
 void InputStart(void)
 {

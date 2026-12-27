@@ -94,6 +94,24 @@ static void Background(Pixel *p, float u, float v)
     p->b *= t;
 }
 
+// Dark above a horizon, light from below the middle, and rays along the ground
+static void Start(Pixel *p, float u, float v)
+{
+    float x = u - 0.5f, ground = Smooth(0.42f, 0.60f, v), glow = Bell(x / 0.27f) * Smooth(0.42f, 1.0f, v), rays, a;
+
+    p->a = 1;
+    p->r = Mix(0.003f, 0.010f, ground) + 0.130f * glow;
+    p->g = Mix(0.016f, 0.125f, ground) + 0.205f * glow;
+    p->b = Mix(0.055f, 0.285f, ground) + 0.215f * glow;
+    rays = Smooth(0.42f, 0.47f, v) * Smooth(0.62f, 0.48f, v);
+    if (rays <= 0) return;
+    a = (float)atan2(v - 0.385f, (float)fabs(x) * 1.78f);
+    a = 0.5f + 0.3f * (float)sin(a * 36 + (x < 0 ? 0.6f : 0)) + 0.2f * (float)sin(a * 59 + 1);
+    p->r += 0.030f * rays * a;
+    p->g += 0.050f * rays * a;
+    p->b += 0.055f * rays * a;
+}
+
 // The glass: dark, bright at the top left, with a light border
 static void Glass(Pixel *p, float d, float u, float v)
 {
@@ -150,6 +168,9 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
     switch (id) {
     case UIART_BACKGROUND:
         Background(p, u, v);
+        break;
+    case UIART_START:
+        Start(p, u, v);
         break;
     case UIART_FOCUS:
         Glass(p, Box(x, y, w / 2, h / 2, 5), u, v);
@@ -212,6 +233,7 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
         Over(p, 0.86f, 0.94f, 1, t * t * Smooth(0, 0.42f, u) * Smooth(1, 0.58f, u));
         break;
     case UIART_LOGO:
+    case UIART_BIG_LOGO:
         d = Length(x, y) - w * 0.44f;
         Over(p, 0.40f, 0.75f, 1, d > 0 ? 0.5f * Bell(d / (w * 0.03f)) : 0);
         t = Clamp((y + w * 0.44f) / (w * 0.88f));
@@ -245,7 +267,8 @@ RasterImage *UiArtMake(UiArtId id)
     static const struct { short width, height; } SIZE[UIART_COUNT] = {
         { 640, 360 }, { 320, 46 }, { 64, 46 }, { 320, 240 }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK },
         { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK },
-        { 88, 88 }, { 88, 88 }, { 132, 46 }, { 320, 128 }, { 40, 40 }, { 256, 256 }, { 256, 256 }, { 256, 256 }, { 256, 256 }
+        { 88, 88 }, { 88, 88 }, { 132, 46 }, { 320, 128 }, { 40, 40 }, { 256, 256 }, { 256, 256 }, { 256, 256 }, { 256, 256 },
+        { 640, 360 }, { 240, 240 }
     };
     RasterImage *image = new RasterImage;
     unsigned long random = 12345;
@@ -254,7 +277,7 @@ RasterImage *UiArtMake(UiArtId id)
 
     image->width = SIZE[id].width;
     image->height = SIZE[id].height;
-    image->opaque = id == UIART_BACKGROUND;
+    image->opaque = id == UIART_BACKGROUND || id == UIART_START;
     image->pixels.resize((size_t)image->width * image->height);
     for (y = 0; y < image->height; y++) {
         for (x = 0; x < image->width; x++) {

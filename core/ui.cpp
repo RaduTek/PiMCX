@@ -77,6 +77,14 @@ using std::string;
 #define SCROLL_STEP     100             // for text alone
 #define MARK_X          (UIART_MARK + 10)
 
+#define START_LOGO      120             // size on the start screen; the boot picture of os/PiMCX has the same place
+#define START_LOGO_Y    168
+#define START_NAME      64
+#define START_NAME_Y    292
+#define START_Y         436             // what is below them
+#define START_WIDTH     900
+#define START_BUSY      56
+
 #define FIELD_X         0.38f           // of the width: where the box begins, after its name
 #define FIELD_SHOWN     28              // characters; of a longer text the end is shown
 #define CAP_FIRST       0x10000         // IDs of the keys on the screen: this and the character
@@ -676,6 +684,10 @@ void Ui::Arrange(UiPage *page)
         x = COLUMN_X;
         width = COLUMN_WIDTH;
         y = VIEW_TOP + 12;
+    } else if (page->style == UI_START) {
+        x = (UI_WIDTH - START_WIDTH) / 2;
+        width = START_WIDTH;
+        y = START_Y;
     } else {
         x = DIALOG_RIGHT - DIALOG_WIDTH + DIALOG_PADDING;
         width = DIALOG_WIDTH - 2 * DIALOG_PADDING;
@@ -726,7 +738,7 @@ void Ui::Arrange(UiPage *page)
             y += e.height + 20;
             break;
         case UI_BUSY:
-            e.height = 56;
+            e.height = page->style == UI_START ? ROW + START_BUSY : 56;
             y += e.height + 16;
             break;
         default:
@@ -746,6 +758,9 @@ void Ui::Arrange(UiPage *page)
         width = BUTTON_WIDTH;
         commandX = WIZARD_RIGHT - commands * (BUTTON_WIDTH + 24) + 24;
         commandY = UI_HEIGHT - BAND_BOTTOM + (BAND_BOTTOM - ROW) / 2 - 6;
+    } else if (page->style == UI_START) {
+        width = BUTTON_WIDTH;
+        commandX = (UI_WIDTH - commands * (BUTTON_WIDTH + 24) + 24) / 2;
     } else if (page->style == UI_DIALOG) {
         if (commands != 0) width = (width = DIALOG_WIDTH - 2 * DIALOG_PADDING, (width - (commands - 1) * 12) / commands);
         if (commands != 0) y += ROW + DIALOG_PADDING;
@@ -757,7 +772,7 @@ void Ui::Arrange(UiPage *page)
         e.y = commandY;
         e.width = width;
         e.height = ROW;
-        if (page->style == UI_WIZARD) e.x += n * (BUTTON_WIDTH + 24);
+        if (page->style != UI_DIALOG) e.x += n * (BUTTON_WIDTH + 24);
         else e.x += n * (width + 12);
         n++;
     }
@@ -887,9 +902,15 @@ void Ui::DrawBusy(float x, float y, float size)
     m_items.back().matrix = RasterMatrix(c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy);
 }
 
-// What wizards have in common; stays while one follows another
+// What pages of a style have in common; stays while one follows another
 void Ui::DrawFurniture(const UiPage &page, float alpha)
 {
+    if (page.style == UI_START) {
+        RasterImage *name = GetText("PiMCX", 2 * START_NAME, false, UI_WIDTH);      // twice as large: sharp in the boot picture
+        Put(Art(UIART_BIG_LOGO), (UI_WIDTH - START_LOGO) / 2, START_LOGO_Y, START_LOGO, START_LOGO, 0xFFFFFFFFu, alpha);
+        if (name != NULL)
+            Put(name, (float)floor(UI_WIDTH / 2 - name->width / 4.0f), START_NAME_Y, name->width / 2.0f, name->height / 2.0f, WHITE, alpha);
+    }
     if (page.style != UI_WIZARD) return;
     Put(Art(UIART_GLOW), -170, 120, 640, 640, 0xFFFFFFFFu, alpha);
     PutBand(0, BAND_TOP, alpha);
@@ -1161,7 +1182,7 @@ void Ui::DrawPage(const UiPage &page, bool active)
         PutText(page.name, SIZE_NAME, false, 560, WIZARD_X, 44, 48, LEFT, BLUE, 1);
         PutText(page.heading, SIZE_WIZARD, false, WIZARD_WIDTH, WIZARD_X, BAND_TOP + 26, 0, LEFT, WHITE, 1);
         if (page.symbol != UI_NO_SYMBOL) Put(Art(SYMBOLS[page.symbol]), 896, 170, 220, 220, 0xFFFFFFFFu, 0.17f);
-    } else {
+    } else if (page.style == UI_DIALOG) {
         x = DIALOG_RIGHT - DIALOG_WIDTH;
         y = DIALOG_BOTTOM;                  // the first line: heading or element
         for (i = 0; i < page.elements.size(); i++) if (page.elements[i].y < y) y = (float)page.elements[i].y;
@@ -1227,12 +1248,17 @@ void Ui::DrawElements(const UiPage &page, int tab, bool active)
             PutText(e.text, SIZE_CODE, false, e.width, x, y, 0, LEFT, WHITE, 1);
             break;
         case UI_BUSY:
+            if (page.style == UI_START) {
+                PutText(e.text, SIZE_TEXT, false, e.width, x, y, 0, CENTER, WHITE, 1);
+                DrawBusy(x + (e.width - START_BUSY) / 2, y + ROW, START_BUSY);
+                break;
+            }
             DrawBusy(x - 8, y, 56);
             PutText(e.text, SIZE_TEXT, false, e.width - 60, x + 60, y, (float)e.height, LEFT, WHITE, 1);
             break;
         default:
             if (page.style == UI_TABS) PutText(e.text, SIZE_SMALL, false, e.width - 2 * PADDING, x + PADDING, y, 0, LEFT, textColor, 1);
-            else PutText(e.text, SIZE_TEXT, false, e.width, x, y, 0, LEFT, textColor, 1);
+            else PutText(e.text, SIZE_TEXT, false, e.width, x, y, 0, page.style == UI_START ? CENTER : LEFT, textColor, 1);
             break;
         }
     }
@@ -1266,12 +1292,14 @@ bool Ui::Tick(unsigned long ms)
         m_tabFocusFrom != m_tabFocusTo;
 }
 
+static UiArtId Backdrop(const UiPage &page) { return page.style == UI_START ? UIART_START : UIART_BACKGROUND; }
+
 bool Ui::Layout(int width, int height)
 {
     std::map<TextKey, Text>::iterator t, next;
     RasterRect screen(0, 0, width, height);
     float at = 1, dim, shown, sx = (float)width / UI_WIDTH, sy = (float)height / UI_HEIGHT;
-    bool same;
+    bool same, first = m_old.elements.empty() && m_old.name.empty();
     size_t i, k;
 
     m_items.swap(m_last);
@@ -1281,25 +1309,28 @@ bool Ui::Layout(int width, int height)
     m_alpha = m_zoom = 1;
     m_dx = m_dy = 0;
     Art(UIART_GLEAM);                       // now, because later the light would have to wait for it
-    Put(Art(UIART_BACKGROUND), 0, 0, UI_WIDTH, UI_HEIGHT, 0xFFFFFFFFu, 1);
     if (m_pageMoves) {
         at = Part(m_pageStart, PAGE_MS);
         at = 1 - (1 - at) * (1 - at) * (1 - at);
     }
+    // The start screen is the first after the boot picture: its background appears around the logo
+    same = !m_pageMoves || Backdrop(m_old) == Backdrop(m_page);
+    if (!same && !first) Put(Art(Backdrop(m_old)), 0, 0, UI_WIDTH, UI_HEIGHT, 0xFFFFFFFFu, 1);
+    Put(Art(Backdrop(m_page)), 0, 0, UI_WIDTH, UI_HEIGHT, 0xFFFFFFFFu, same ? 1 : at);
     // A page below a dialog steps back
     shown = m_dialogMoves ? Part(m_dialogStart, DIALOG_MS) : 1;
     if (!m_dialogOpen) shown = m_dialogLeaves ? 1 - shown : 0;
     dim = 1 - 0.6f * shown;
-    same = m_pageMoves && m_old.style == UI_WIZARD && m_page.style == UI_WIZARD;
+    same = m_pageMoves && (m_old.style == m_page.style || (first && m_page.style == UI_START));
     if (m_pageMoves && !same) DrawFurniture(m_old, 1 - at);
     DrawFurniture(m_page, same ? 1 : at);
     if (m_pageMoves) {
         m_alpha = (at < 0.5f ? 1 - 2 * at : 0) * dim;   // is gone before the new one is in its way
-        m_dx = (float)floor(-m_direction * PAGE_SHIFT * at);
+        m_dx = m_old.style == UI_START ? 0 : (float)floor(-m_direction * PAGE_SHIFT * at);
         DrawPage(m_old, true);
     }
     m_alpha = (m_pageMoves ? (at > 0.3f ? (at - 0.3f) / 0.7f : 0) : 1) * dim;
-    m_dx = (float)floor(m_direction * PAGE_SHIFT * (1 - at) + 0.5f);
+    m_dx = m_page.style == UI_START ? 0 : (float)floor(m_direction * PAGE_SHIFT * (1 - at) + 0.5f);
     DrawPage(m_page, !m_dialogOpen);
     if (m_dialogOpen || m_dialogLeaves) {
         m_alpha = shown;

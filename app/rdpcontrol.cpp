@@ -119,6 +119,7 @@ public:
         case 3:
             Log("OnLoginComplete");
             s_fLoggedOn = TRUE;
+            SetupTell(EVENT_PHASE, "", PHASE_MEDIA_CENTER);
             break;
         case 4:
             Disconnected(ArgLong(p, 0));

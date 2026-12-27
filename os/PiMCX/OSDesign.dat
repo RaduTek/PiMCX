@@ -1,0 +1,6 @@
+;
+; PiMCX OS design: files on the card
+;
+; mksdcard.ps1 of the BSP copies them from the release folder to sdcard. PiMCXSetup.exe
+; is for the PC, so it is not in the image.
+root:-File("PiMCXSetup.exe","\Windows\PiMCXSetup.exe")

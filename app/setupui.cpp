@@ -110,7 +110,7 @@ public:
         return text;
     }
 
-    bool CanExit() { return FindWindow(L"HHTaskBar", NULL) != NULL; }
+    bool CanExit() { return HasDesktop() != FALSE; }
     void Do(SetupAction action) { PostMessage(g_hMain, WM_APP_SETUP, action, 0); }
 
 private:
@@ -260,11 +260,11 @@ void SetupShow(BOOL fShow)
 
 BOOL SetupShown(void) { return s_fShow; }
 
-void SetupSetPc(const std::string &address)
+void SetupSetPc(const std::string &name)
 {
     if (s_hThread == NULL) return;
     EnterCriticalSection(&s_lock);
-    s_pc = Copy(address);
+    s_pc = Copy(name);
     LeaveCriticalSection(&s_lock);
 }
 

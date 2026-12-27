@@ -318,12 +318,13 @@ static string Experienced(Pairing *p, const char *action, const SoapArgs &args)
     return Call(p, "/experience.control", UPNP_EXPERIENCE_SERVICE, action, args, 0);
 }
 
-static SoapArgs AdvertiseArgs(TestKey *pc, TestKey *device, const string &nonce, const string &password)
+static SoapArgs AdvertiseArgs(TestKey *pc, TestKey *device, const string &nonce, const string &password,
+    const string &id = PC)
 {
     static const char * const names[] = { "Nonce", "HostId", "ApplicationId", "ApplicationVersion",
         "ApplicationData", "HostFriendlyName", "ExperienceFriendlyName", "ExperienceIconUri",
         "ExperienceEndpointUri", "ExperienceEndpointData", "SignatureAlgorithm" };
-    string values[] = { nonce, PC, "uuid:app", "pc3.0.0", "version=dv2.0.0;", "", "Windows\xC2\xAE <7>", "",
+    string values[] = { nonce, id, "uuid:app", "pc3.0.0", "version=dv2.0.0;", "", "Windows\xC2\xAE <7>", "",
         "xsp://10.0.0.2:3390/", "user=Mcx1-PC;passwordlength=20;encryptedpassword=" +
         Base64Encode(device->Encrypt(password)), "rSASSA-PSS-Default-Identifier" };
     string text = "Advertise";
@@ -339,6 +340,13 @@ static SoapArgs AdvertiseArgs(TestKey *pc, TestKey *device, const string &nonce,
     return a;
 }
 
+static void TestHostName()
+{
+    CHECK(HostName("Mcx1-DEN-PC", "10.0.0.2") == "DEN-PC" && HostName("mcx12-LIVING-ROOM", "10.0.0.2") == "LIVING-ROOM");
+    CHECK(HostName("Mcx1-", "10.0.0.2") == "10.0.0.2" && HostName("Mcx-PC", "10.0.0.2") == "10.0.0.2");
+    CHECK(HostName("somebody", "10.0.0.2") == "10.0.0.2" && HostName("", "10.0.0.2") == "10.0.0.2");
+}
+
 static void TestPairing()
 {
     static const string four[] = { "12", "34", "56", "78" }, wrong[] = { "12", "34", "57", "78" };
@@ -347,6 +355,7 @@ static void TestPairing()
     string certificate = Pack(pc.certificate), r, nonce;
     UpnpIdentity id;
     Listener l;
+    PairedHost old;
     Pairing p;
     SoapArgs ad;
 
@@ -363,6 +372,9 @@ static void TestPairing()
     CHECK(!PairAsPc(&p, certificate, four, 4));     // not waiting for a PC
     CHECK(l.failed == 0);
 
+    old.id = "uuid:old";
+    old.certificate = Pack(other.certificate);
+    p.AddHost(old);
     p.StartPairing("12345678", 0);
     CHECK(PairAsPc(&p, certificate, four, 4) && l.paired == 1 && !p.IsPairing());
     CHECK(l.host.id == PC && l.host.certificate == certificate);
@@ -393,6 +405,11 @@ static void TestPairing()
     CHECK(p.IsPairing());
     CHECK(!PairAsPc(&p, Pack(device.certificate), four, 4) && l.failed == 3);   // certificate without the PC's ID
 
+    // The PC that was paired before
+    nonce = Get(Experienced(&p, "AcquireNonce", Args("HostId", old.id)), "Nonce");
+    ad = AdvertiseArgs(&other, &device, nonce, "x", old.id);
+    CHECK(Fault(Experienced(&p, "Advertise", ad), "501") && l.experiences == 0);
+
     r = Experienced(&p, "AcquireNonce", Args("HostId", PC));
     nonce = Get(r, "Nonce");
     CHECK(!nonce.empty() && Get(r, "AttachCertificate") == "0");
@@ -417,6 +434,7 @@ int main()
     TestHash();
     TestRsa();
     TestMessages();
+    TestHostName();
     TestPairing();
     printf(s_failed ? "test_pairing: %d check(s) FAILED\n" : "test_pairing: passed\n", s_failed);
     return s_failed != 0;

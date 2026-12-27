@@ -30,7 +30,7 @@ static HWND s_window;
 static UINT s_message;
 static HANDLE s_hook;
 static NEXTHOOK s_next;
-static volatile BOOL s_end, s_hooked;
+static volatile BOOL s_end, s_hooked, s_exit;
 static volatile HWND s_control;
 static volatile BYTE s_keys[256];
 // The hook's own view of the receiver
@@ -103,6 +103,8 @@ static LRESULT CALLBACK KeyHook(int code, WPARAM wParam, LPARAM lParam)
         if (up) s_keys[k->vkCode] = KEY_UP;
         else if (what == KEY_UP) {
             what = KEY_PASSED;
+            if (k->vkCode == 'Q' && (s_keys[VK_CONTROL] || s_keys[VK_LCONTROL] || s_keys[VK_RCONTROL]) &&
+                (s_keys[VK_MENU] || s_keys[VK_LMENU] || s_keys[VK_RMENU])) s_exit = TRUE;
             if (control != NULL && !LeftToCe(k->vkCode)) {
                 button = RemoteFindKey(k->vkCode);
                 what = KEY_POSTED;
@@ -193,7 +195,7 @@ void RemoteInput::Start(HWND window, UINT message)
     s_window = window;
     s_message = message;
     s_control = NULL;
-    s_end = FALSE;
+    s_end = s_exit = FALSE;
     m_hook = CreateThread(NULL, 0, HookThread, NULL, 0, &m_hookId);
     if (m_hook != NULL) SetThreadPriority(m_hook, THREAD_PRIORITY_HIGHEST);
     m_receiver = CreateThread(NULL, 0, ReceiverThread, NULL, 0, NULL);
@@ -220,6 +222,8 @@ void RemoteInput::Capture(HWND control)
 {
     s_control = control;
 }
+
+bool RemoteInput::ExitPressed() const { return s_exit != FALSE; }
 
 bool RemoteInput::Down(int key) const
 {
