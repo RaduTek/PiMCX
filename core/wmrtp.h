@@ -26,7 +26,8 @@ struct WmFrame
 class WmDepacketizer
 {
 public:
-    WmDepacketizer() : m_unknown(0) { Reset(); }
+    // mpegAudio: packets of RFC 2250, see WmIsMpegAudio
+    explicit WmDepacketizer(bool mpegAudio = false) : m_mpegAudio(mpegAudio), m_unknown(0) { Reset(); }
     void Reset();
     void Add(const RtpPacket &packet);
     void Lost();                            // a packet is missing here
@@ -34,14 +35,18 @@ public:
     unsigned long Unknown() const { return m_unknown; }     // packets in a form that is not known
 
 private:
+    void AddMpegAudio(const RtpPacket &packet);
+
     std::deque<WmFrame> m_frames;
     WmFrame m_frame;
-    bool m_open, m_gap;
+    bool m_mpegAudio, m_open, m_gap;
     unsigned long m_unknown;
 };
 
 // Whether the decoders can be given this stream at all
 bool WmKnown(const SdpStream &stream);
+// MP3 as it is, which comes with the video of AVI files
+bool WmIsMpegAudio(const SdpStream &stream);
 // WAVEFORMATEX with the codec data
 std::string WmAudioFormat(const SdpStream &stream);
 // VIDEOINFOHEADER, or VIDEOINFOHEADER2 (info2), with the codec data

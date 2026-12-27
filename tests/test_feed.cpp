@@ -93,6 +93,27 @@ static void TestPackets()
     CHECK(!d.Next(&f) && d.Unknown() == p.size() + 3);
 }
 
+static void TestMpegAudio()
+{
+    WmDepacketizer d(true);
+    WmFrame f;
+
+    d.Add(Packet(90, string("\0\0\0\0\xFF\xFB\xB0\x44" "abc", 11)));
+    CHECK(d.Next(&f) && f.data == "\xFF\xFB\xB0\x44" "abc" && f.time == 90 && f.key && !f.discontinuity);
+    d.Add(Packet(90, string("\0\0\0\x9" "rest", 8)));       // of a large frame
+    CHECK(d.Next(&f) && f.data == "rest" && !f.discontinuity);
+    d.Lost();
+    d.Add(Packet(99, string("\0\0\0\0\xFF\xFB\xB0\x44", 8)));
+    CHECK(d.Next(&f) && f.discontinuity && !d.Next(&f) && d.Unknown() == 0);
+    // Damaged, or not known
+    d.Add(Packet(100, ""));
+    d.Add(Packet(100, string("\0\0\0\0", 4)));
+    d.Add(Packet(100, string("\0\0\0\0\xFF\xFB", 6)));
+    d.Add(Packet(100, string("\0\0\0\0abcd", 8)));
+    d.Add(Packet(100, Payload(0xC1, AUDIO_INFO, "wma")));
+    CHECK(!d.Next(&f) && d.Unknown() == 5);
+}
+
 static void TestFormats()
 {
     SdpDescription d;
@@ -111,6 +132,13 @@ static void TestFormats()
     CHECK(s.substr(48, 20) == string("\x2D\0\0\0\xD0\2\0\0\x40\2\0\0\1\0\x18\0WMV3", 20));
     CHECK(s.substr(88) == string("\x4F\xD1\0\1\0", 5));
     CHECK(d.streams[1].aspectX == 64 && d.streams[1].aspectY == 45 && d.streams[0].aspectX == 1);
+
+    d.streams[2].parameters = "layer=2;mode=stereo;samplerate=44100;bitrate=192000";
+    CHECK(!WmKnown(d.streams[2]));
+    d.streams[2].parameters = "layer=3;mode=stereo;samplerate=44100;bitrate=192000";
+    CHECK(WmKnown(d.streams[2]) && WmIsMpegAudio(d.streams[2]) && !WmIsMpegAudio(d.streams[0]));
+    CHECK(WmAudioFormat(d.streams[2]) ==
+        string("\x55\0\2\0\x44\xAC\0\0\xC0\x5D\0\0\1\0\0\0\x0C\0\1\0\0\0\0\0\x72\2\1\0\0\0", 30));
 
     // Frames of WVC1 come without start codes, the headers only in the description
     d.streams[1].codec = "WVC1";
@@ -617,6 +645,7 @@ int main()
     WSADATA wsa;
 
     TestPackets();
+    TestMpegAudio();
     TestFormats();
     CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
     TestFeed(0);

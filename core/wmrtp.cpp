@@ -6,6 +6,7 @@
 //
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 #include "wmrtp.h"
 
 using std::string;
@@ -42,8 +43,33 @@ void WmDepacketizer::Lost()
     m_gap = true;
 }
 
+// RFC 2250: 2 bytes 0, 2 bytes offset in the frame, then whole frames or a piece of a large
+// one. The decoder finds the frames itself, so each packet can be handed on alone.
+void WmDepacketizer::AddMpegAudio(const RtpPacket &packet)
+{
+    const string &p = packet.payload;
+
+    if (p.size() <= 4 || At(p, 0) != 0 || At(p, 1) != 0 ||
+        (At(p, 2) == 0 && At(p, 3) == 0 && (p.size() < 8 || At(p, 4) != 0xFF || (At(p, 5) & 0xE0) != 0xE0))) {
+        m_unknown++;
+        Lost();
+        return;
+    }
+    m_frame.time = packet.time;
+    m_frame.durationMs = 0;
+    m_frame.key = true;
+    m_frame.discontinuity = m_gap;
+    m_frame.data.assign(p, 4, string::npos);
+    m_frames.push_back(m_frame);
+    m_gap = false;
+}
+
 void WmDepacketizer::Add(const RtpPacket &packet)
 {
+    if (m_mpegAudio) {
+        AddMpegAudio(packet);
+        return;
+    }
     const string &p = packet.payload;
     size_t pos = HEADER + 1, size;
     unsigned char flags, info, id = 0;
@@ -120,10 +146,22 @@ static void Little(string *s, unsigned long v, int bytes)
     for (; bytes > 0; bytes--, v >>= 8) *s += (char)v;
 }
 
+static unsigned long Number(const SdpStream &s, const char *name)
+{
+    return strtoul(RtspParameter(s.parameters, name).c_str(), NULL, 10);
+}
+
+bool WmIsMpegAudio(const SdpStream &s)
+{
+    return s.kind == "audio" && s.encoding == "MPA" && s.clock == 90000 && Number(s, "layer") == 3 &&
+        Number(s, "samplerate") >= 8000;
+}
+
 static unsigned long AudioTag(const SdpStream &s)
 {
     string version = RtspParameter(s.parameters, "version");
 
+    if (WmIsMpegAudio(s)) return 0x55;
     if (s.encoding != "wma") return 0;
     if (version == "STD") return 0x161;
     if (version == "PRO") return 0x162;     // these two have not been seen
@@ -139,14 +177,26 @@ bool WmKnown(const SdpStream &s)
 
 string WmAudioFormat(const SdpStream &s)
 {
+    unsigned long rate = Number(s, "samplerate"), bits = Number(s, "bitrate");
     string f;
 
     Little(&f, AudioTag(s), 2);
     Little(&f, s.channels, 2);
-    Little(&f, strtoul(RtspParameter(s.parameters, "samplerate").c_str(), NULL, 10), 4);
-    Little(&f, strtoul(RtspParameter(s.parameters, "bitrate").c_str(), NULL, 10) / 8, 4);
-    Little(&f, strtoul(RtspParameter(s.parameters, "blocksize").c_str(), NULL, 10), 2);
-    Little(&f, strtoul(RtspParameter(s.parameters, "samplesize").c_str(), NULL, 10), 2);
+    Little(&f, rate, 4);
+    Little(&f, bits / 8, 4);
+    if (WmIsMpegAudio(s)) {                 // MPEGLAYER3WAVEFORMAT
+        Little(&f, 1, 2);
+        Little(&f, 0, 2);
+        Little(&f, 12, 2);
+        Little(&f, 1, 2);
+        Little(&f, 0, 4);
+        Little(&f, (rate >= 32000 ? 144 : 72) * bits / rate, 2);
+        Little(&f, 1, 2);
+        Little(&f, 0, 2);
+        return f;
+    }
+    Little(&f, Number(s, "blocksize"), 2);
+    Little(&f, Number(s, "samplesize"), 2);
     Little(&f, (unsigned long)s.codecData.size(), 2);
     return f + s.codecData;
 }

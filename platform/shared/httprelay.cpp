@@ -27,6 +27,7 @@ using std::string;
 #define RETRIES         3                   // without any data in between
 #define MAX_HEAD        16384
 #define LOOK_BYTES      4096
+#define MAX_AVI         (16 << 20)          // CE's reader wants the index at the end and reads everything before it
 #define BLOCK           32768
 #define MAX_CLIENTS     8
 #define LOG_REQUESTS    40                  // the others are only logged if something goes wrong
@@ -309,6 +310,10 @@ bool HttpRelay::Look()
         }
     }
     if (m_kind != NULL && !m_kind->usable) Log("Windows CE has no reader for this");
+    if (m_kind != NULL && strcmp(m_kind->extension, ".avi") == 0 && m_size > MAX_AVI) {
+        Log("too large for an AVI file: Windows CE would read all of it first");
+        return false;
+    }
     return m_kind != NULL && m_kind->usable;
 }
 

@@ -82,7 +82,7 @@ bool MediaFeed::Open(const string &url, MediaFeedHost *host)
         if (i == RtspSession::MAX_STREAMS) break;
         m_queues[i].frames.clear();
         m_queues[i].any = m_queues[i].complete = false;
-        m_queues[i].packets = WmDepacketizer();
+        m_queues[i].packets = WmDepacketizer(WmIsMpegAudio(d.streams[i]));
         m_queues[i].video.Init(d.streams[i]);
         m_queues[i].logged = 0;
     }
@@ -476,7 +476,6 @@ void MediaFeed::Take(int i)
         q.packets.Lost();
     }
     while (q.packets.Next(&frame)) {
-        // The clocks of the formats known so far count ms
         if (m_stills) {
             now = GetTickCount();
             if (!m_asked || !frame.key) continue;

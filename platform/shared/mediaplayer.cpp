@@ -173,7 +173,8 @@ bool MediaPlayer::Setup()
     if (d.streams.size() != 1 || d.streams[0].encoding != "L16" || d.streams[0].clock < 8000 ||
         d.streams[0].clock > 48000 || d.streams[0].channels < 1 || d.streams[0].channels > 2) {
         for (i = 0; i < d.streams.size() && WmKnown(d.streams[i]); i++) ;
-        m_other = i != 0 && i == d.streams.size();
+        // MP3 files are better read over HTTP, which Media Center offers next
+        m_other = i != 0 && i == d.streams.size() && !(i == 1 && WmIsMpegAudio(d.streams[0]));
         Log(m_other ? "not PCM: for the graph" : "there is no decoder for this");
         return false;
     }
