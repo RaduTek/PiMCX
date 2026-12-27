@@ -34,6 +34,8 @@ Confirmed with `m1rdp` on the Pi:
   up, down, mute), 23 Win+Alt+Enter (start), 27 Ctrl+O (recorded TV), 28 Ctrl+G (guide), 29 Ctrl+T (live TV), 30
   Ctrl+Shift+M (DVD menu), 43 Esc (clear: in the music library it asks to delete the album), 48 Ctrl+Shift+Z (zoom),
   54 to 58 Ctrl+Alt+T, R, G, Y, B (by their letters teletext and the coloured buttons).
+- `VOL` and `MUT` allow Media Center to show its own volume and mute display. It is the volume of the session on the PC, which no
+  sound of the extender passes through: always 25, and `Volume` on `avctrl` is never set. With both 0 it shows nothing.
 - With every capability query and function 4 refused, the PC sends ShellDisconnect with reason 2
   (initialization error) about 6 s after connecting. With both answered, the shell starts and the
   session stays up.

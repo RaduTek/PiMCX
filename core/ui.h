@@ -136,6 +136,7 @@ public:
     bool Tick(unsigned long ms);
     // As in Scene
     bool Layout(int width, int height);
+    void SetOverlay(RasterOverlay *overlay) { m_overlay = overlay; }    // asked for every picture; NULL: none
     const std::vector<RasterItem> &ItemList() const { return m_items; }
     unsigned long Background() const { return 0xFF000000u; }
 
@@ -197,6 +198,7 @@ private:
     void DrawBusy(float x, float y, float size);
 
     UiText *m_text;
+    RasterOverlay *m_overlay;
     std::map<TextKey, Text> m_texts;
     RasterImage *m_art[UIART_COUNT];
     UiPage m_page, m_old, m_dialog;

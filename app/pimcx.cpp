@@ -420,7 +420,8 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
 
     case WM_HOTKEY:             // the other way for the keys thread to know
-        InputExit();
+        if (wParam == HOTKEY_EXIT) InputExit();
+        else VolumeKey((int)wParam, lParam);
         return 0;
 
     case WM_SETFOCUS:
@@ -442,6 +443,8 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         case TIMER_FOCUS: InputCheckFocus(s_hView); break;
         case TIMER_HELLO: SessionHello(); break;
         case TIMER_NETWORK: Connect(); break;
+        case TIMER_VOLUME:
+        case TIMER_VOLUME_SAVE: VolumeTimer(wParam); break;
         case TIMER_ALIVE:
             if (s_state == APP_CONNECTING && SessionUsed()) s_state = APP_SESSION;
             CheckLogon();
@@ -480,6 +483,7 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_PRESS);
         KillTimer(hWnd, TIMER_WIND);
         KillTimer(hWnd, TIMER_NETWORK);
+        VolumeStop();
         InputStopRemote();
         SetupStop();
         SessionStop();
@@ -657,6 +661,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
             ShowMain();
             Pair(fPair);
             InputStartRemote();
+            VolumeStart();
             PlaybackStart();
         }
 

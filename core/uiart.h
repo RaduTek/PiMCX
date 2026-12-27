@@ -36,6 +36,9 @@ enum UiArtId
     UIART_BIG_WARNING,
     UIART_START,                // opaque: background of the start screen
     UIART_BIG_LOGO,             // for it, to be shown at half the size
+    UIART_VOLUME,               // for volumebar, all three twice as large as shown: the panel
+    UIART_VOLUME_LEVEL,         // what is filled of its bar
+    UIART_MUTED,
     UIART_COUNT
 };
 

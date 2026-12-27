@@ -17,6 +17,7 @@ call :pairing || exit /b 1
 call :session || exit /b 1
 call :scene || exit /b 1
 call :ui || exit /b 1
+call :volume || exit /b 1
 call :netpages || exit /b 1
 call :flow || exit /b 1
 call :sounds || exit /b 1
@@ -54,6 +55,10 @@ exit /b
 
 :ui
 call :test ui "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
+exit /b %ERRORLEVEL%
+
+:volume
+call :test volume "%CORE%\volumebar.cpp" "%CORE%\scene.cpp" "%CORE%\splash.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp" "%SHARED%\gditext.cpp" "user32.lib" "gdi32.lib"
 exit /b %ERRORLEVEL%
 
 :sounds
@@ -106,7 +111,7 @@ exit /b %RESULT%
 :test
 set OUT=%TEMP%\pimcx-tests\%1
 if not exist "%OUT%" mkdir "%OUT%"
-cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_%1.exe" "%~dp0test_%1.cpp" %2 %3 %4 %5 %6 %7 %8
+cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_%1.exe" "%~dp0test_%1.cpp" %2 %3 %4 %5 %6 %7 %8 %9
 if errorlevel 1 exit /b 1
 "%OUT%\test_%1.exe" > "%OUT%\output.txt" 2>&1
 set RESULT=%ERRORLEVEL%

@@ -47,6 +47,13 @@
 #define TIMER_PRESS         5
 #define TIMER_WIND          6
 #define TIMER_NETWORK       7
+#define TIMER_VOLUME        8
+#define TIMER_VOLUME_SAVE   9
+
+#define HOTKEY_EXIT         1
+#define HOTKEY_MUTE         2
+#define HOTKEY_QUIETER      3
+#define HOTKEY_LOUDER       4
 
 //--- pimcx.cpp
 extern HWND g_hMain;
@@ -66,6 +73,14 @@ void LogPost(const char *prefix, const std::string &text);  // from any thread
 DWORD LogTime(void);                            // milliseconds since the start
 bool LogWaitWritten(DWORD ms);                  // from any thread
 void LogLoad(void);                             // processors and threads since the last call
+
+//--- volume.cpp
+void VolumeStart(void);
+void VolumeStop(void);
+void VolumeKey(int key, LPARAM lParam);         // WM_HOTKEY
+void VolumeTimer(WPARAM timer);
+BOOL VolumeShown(void);                         // from any thread
+RasterOverlay *VolumeNewOverlay(void);          // for one drawing thread
 
 //--- settings.cpp
 struct Settings
@@ -106,6 +121,7 @@ BOOL SetupStart(HWND hWindow);                  // which covers the screen; noth
 void SetupStop(void);                           // before the window goes
 void SetupShow(BOOL fShow);                     // FALSE: returns when the window is free
 BOOL SetupShown(void);                          // from any thread
+void SetupWake(void);                           // something has to be drawn; from any thread
 void SetupTell(SetupEvent event, const std::string &text, int code);    // from any thread
 void SetupSetPc(const std::string &name);       // UTF-8; "": none is known
 void SetupKey(WPARAM key);                      // WM_KEYDOWN

@@ -203,7 +203,7 @@ bool UiPage::Checked(int id) const
 // Ui: pages and focus
 
 Ui::Ui(UiText *text)
-    : m_text(text), m_direction(0), m_dialogOpen(false), m_now(0), m_pageStart(0), m_dialogStart(0), m_focusStart(0),
+    : m_text(text), m_overlay(NULL), m_direction(0), m_dialogOpen(false), m_now(0), m_pageStart(0), m_dialogStart(0), m_focusStart(0),
       m_tabStart(0), m_scrollStart(0), m_gleamStart(0), m_gleamOn(NULL), m_gleamKind(UI_ITEM), m_fresh(true), m_dialogLeaves(false), m_ticked(false), m_pageMoves(false), m_dialogMoves(false), m_focusMoves(false),
       m_tabMoves(false), m_scrollMoves(false), m_oldTab(0), m_tabDirection(0), m_scrollFrom(0), m_scrollTo(0), m_oldScroll(0),
       m_tabFocusStart(0), m_tabFocusFrom(0), m_tabFocusTo(0), m_alpha(1), m_dx(0), m_dy(0), m_zoom(1)
@@ -1351,6 +1351,7 @@ bool Ui::Layout(int width, int height)
         }
         item.Prepare(screen);
     }
+    if (m_overlay != NULL) m_overlay->Add(&m_items, width, height);
     // Text that is no longer on the screen
     for (t = m_texts.begin(); !m_pageMoves && t != m_texts.end(); t = next) {
         next = t;

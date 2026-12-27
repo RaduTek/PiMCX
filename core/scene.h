@@ -79,6 +79,8 @@ public:
     bool VideoArea(RasterRect *area, RasterRect *source) const
         { *area = m_videoArea; *source = m_videoSource; return !m_videoArea.Empty(); }
 
+    void SetOverlay(RasterOverlay *overlay) { m_overlay = overlay; }    // asked for every frame; NULL: none
+
     // The tree as text, for diagnosis: what is drawn, where, and what hides it
     std::string Describe() const;
 
@@ -111,6 +113,7 @@ private:
     Splash *m_splash;
     SplashHost *m_host;
     SceneWorkers *m_workers;
+    RasterOverlay *m_overlay;
     std::map<unsigned long, SceneObject *> m_objects;
     std::vector<SceneAnimation *> m_playing;
     std::vector<RasterItem> m_items, m_last;

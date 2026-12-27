@@ -54,6 +54,10 @@ that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can sh
 The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with
 `EglSetWindowOptions` and `libGLESv2.dll` (`BSP_GLES`). Without them it is drawn in software, at up to 30 frames a second instead of 60.
 
+**Volume and mute** keys change CE's system volume, in 20 steps, and show it at the top right as Media Center does, also above videos
+(`volume.cpp`, `core/volumebar`). The level is kept in the registry (`HKCU\ControlPanel\Volume`), mute is not; the image in `os/` starts with the highest. If CEonPi's
+`voltray.exe` runs, the keys are its own and nothing is shown here.
+
 A second copy only brings the first to the front (exit code 3). With `-again` it waits for the end of the first.
 
 Started from `\Windows` (in the image), the program keeps its files in `\PiMCX`, otherwise in its own folder.

@@ -310,7 +310,7 @@ void InputStart(void)
     s_hKeys = CreateThread(NULL, 0, KeysThread, NULL, 0, NULL);
     if (s_hKeys != NULL) SetThreadPriority(s_hKeys, THREAD_PRIORITY_ABOVE_NORMAL);
     SetTimer(g_hMain, TIMER_FOCUS, FOCUS_MS, NULL);
-    if (!RegisterHotKey(g_hMain, 1, MOD_CONTROL | MOD_ALT, 'Q')) Log("no hot key (%lu)", GetLastError());
+    if (!RegisterHotKey(g_hMain, HOTKEY_EXIT, MOD_CONTROL | MOD_ALT, 'Q')) Log("no hot key (%lu)", GetLastError());
 }
 
 void InputStop(void)

@@ -47,7 +47,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   (`platform/ce/remoteinput`). A low-level hook takes all keys but shift, control, alt, the lock keys and volume, and
   posts them to the RDP control's input window. The remote is read from `CIR1:`; its buttons are pressed with the
   control's `SendKeys`, and the keys that `cir.dll` sends for them are dropped, so its settings do not matter. If
-  another window comes to the front, the foreground is taken back. Volume and mute stay with CE.
+  another window comes to the front, the foreground is taken back. Volume and mute are hot keys of the program (`app/volume`).
 - **RDP:** `mstscax` first. Fallback: a small client of our own in `core/` (standard RDP security,
   static channels, keyboard input, no drawing orders). Only the fallback can be tested on the
   desktop, so M1's result decides how much of the session code is portable.
@@ -72,8 +72,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   copies each YV12 frame into one of three buffers of the overlay, so that none is written while it may be on the screen.
 
 ## Open questions
-- **1080p menus** (settings, picture): sharp, and 59 frames a second in the Start menu of the Pi 3, but with little time to spare. Not tried
-  with a video playing or in large libraries. Until then 720p stays the default.
+- **1080p menus** (settings, picture) work on the Pi 3 with a 1080p H.264 video, and look smooth: 52 frames a second in the menus over the
+  video, 41-58 in the libraries. The now playing screen with its wall of covers runs at 24-27 (37-41 ms to
+  draw, about 200 draw calls per frame) and still looks smooth, because it moves slowly. Not measured at 720p, which is still the default.
 - **The program's own screens** are always drawn at 1280x720 and scaled. To follow the setting, `core/ui` has to make text and
   artwork at the real size; `Ui::Layout` only scales the places.
 - **Pi 1:** nothing has been tried there yet, neither the speed of OpenGL ES nor whether 480p helps.

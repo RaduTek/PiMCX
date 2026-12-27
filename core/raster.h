@@ -123,6 +123,14 @@ struct RasterItem
     bool Covers(const RasterRect &r) const;     // hides everything behind it there
 };
 
+// Adds something of its own above the items of a picture, prepared for this size of the screen
+class RasterOverlay
+{
+public:
+    virtual ~RasterOverlay() {}
+    virtual void Add(std::vector<RasterItem> *items, int width, int height) = 0;
+};
+
 void RasterFill(RasterFrame *frame, const RasterRect &r, unsigned int color);
 // Memory for drawing that is used again and again, one for every thread: a heap
 // that several threads use at the same time can be very slow

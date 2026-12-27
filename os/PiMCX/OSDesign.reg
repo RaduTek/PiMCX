@@ -7,3 +7,7 @@
 [HKEY_LOCAL_MACHINE\init]
     "Launch70"="pimcx.exe"
     "Depend70"=hex:14,00,1e,00
+
+; CE's own default is 60 %
+[HKEY_CURRENT_USER\ControlPanel\Volume]
+    "Volume"=dword:ffffffff

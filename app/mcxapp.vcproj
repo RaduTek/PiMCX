@@ -514,6 +514,18 @@
 			>
 		</File>
 		<File
+			RelativePath="volume.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\volumebar.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\core\volumebar.h"
+			>
+		</File>
+		<File
 			RelativePath="..\core\uiart.cpp"
 			>
 		</File>

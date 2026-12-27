@@ -243,7 +243,7 @@ static void ReadRotation(const SplashArgs &args, size_t pos, float *rotation)
 }
 
 Scene::Scene()
-    : m_splash(NULL), m_host(NULL), m_workers(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
+    : m_splash(NULL), m_host(NULL), m_workers(NULL), m_overlay(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
       m_videoWidth(0), m_videoHeight(0), m_imageBytes(0)
 {
 }
@@ -1233,6 +1233,7 @@ void Scene::MakeItems(int width, int height)
     m_pushed.clear();
     m_videoArea = m_videoSource = RasterRect();
     if (m_root != NULL) Collect(m_root, SceneMatrix(), 1, &gradients, 0);
+    if (m_overlay != NULL) m_overlay->Add(&m_items, width, height);
     n = 0;
     for (i = 0; i < m_items.size(); i++) {
         m_items[i].Prepare(screen);

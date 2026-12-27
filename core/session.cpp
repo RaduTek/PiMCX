@@ -15,7 +15,7 @@ using std::string;
 const char * const SESSION_CHANNEL_NAMES[CHANNEL_COUNT] = { "McxSess", "devcaps", "avctrl", "splash" };
 
 const char SESSION_DEFAULT_CAPS[] =
-    "2DA,ANI,AUD,AUR,BIG,EXT,H10,MUT,PHO,POP,REM,RUI,SCR,SDN,VID,VOL,WID,ZOM";
+    "2DA,ANI,AUD,AUR,BIG,EXT,H10,PHO,POP,REM,RUI,SCR,SDN,VID,WID,ZOM";
 
 #define MAX_LOG_BYTES       48
 #define E_INVALID_REQUEST   0x80004007u     // [MS-DMCT] 2.2.1.1.2
