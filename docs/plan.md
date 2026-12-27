@@ -23,8 +23,9 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 ## Left open in M4
 - Returning to the music library waits for 11 MB of pictures: 3 s on a cable, 7-8 s with the PC on Wi-Fi, because
   the PC sends only 8 KB per round trip (`docs/protocol.md`). Moving up and down on the Start screen waits for pictures
-  in the same way (350-1000 KB, 0.2-0.75 s). A TCP forwarder near the PC, which confirms the data at once, made it
-  4 to 8 times faster (1.85 to 7.5-14.5 MB/s). Idea: let PiMCXSetup install one on the PC.
+  in the same way (350-1000 KB). Pi 3, until the menu moves: 0.09-0.24 s through a switch, 0.22-0.65 s through a
+  powerline adapter. A TCP forwarder on the PC, which confirms the data at once, made it 0.05-0.13 s with either. Not
+  used: a cable is fast enough without it. It would help with slow connections.
 - The now playing screen took 230 ms per frame before drawing stopped allocating memory; not measured since.
 - The Pi 1 is untested and has no SDK yet. Is software composition fast enough there? Fallbacks: fewer animations, or a
   960x540 UI.
