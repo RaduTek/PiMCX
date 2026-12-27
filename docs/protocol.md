@@ -180,6 +180,9 @@ From the M0 capture:
 - Start has a time in ms, but GetDuration and GetPosition answer in units of 10 ms.
 - With RegisterMediaEventCallback the PC names a service that the extender creates **on the PC** (function 0 of service 0)
   and calls (function 0: error code, event): 1 = sound or picture has started, 2 = end, 3 = connection lost.
+- **When a medium fails:** Media Center ignores event 3, before and after Start, with error code 0 or 0x80004005: "Buffering" or a black
+  picture stays for good. Event 2 with error code 0x80004005 makes it send CloseMedia at once and go back to the page of the video, but only after
+  Start; earlier events are ignored, too. So a file that cannot be played is best refused in OpenMedia, see below.
 - Function 4, not in the specification, is Stop.
 - The speeds in Start are 32-bit floating-point numbers (seen: 0x3F800000 = 1), not whole numbers as specified. After
   BUFFERING_STOP Media Center sends Start a second time, with "same place".

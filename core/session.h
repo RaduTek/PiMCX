@@ -61,7 +61,8 @@ public:
     // Data that arrived on one of the control channels (not CHANNEL_SPLASH)
     void Receive(int channel, const unsigned char *data, size_t size);
     void OpenMediaDone(bool ok);            // does nothing if nobody waits
-    void MediaEvent(MediaEventKind kind);   // tells the PC
+    // Tells the PC. MEDIA_DISCONNECTED: the medium cannot be played (any more), whatever the reason
+    void MediaEvent(MediaEventKind kind);
     bool HasCap(const char *name) const;
     unsigned long Heartbeats() const { return m_heartbeats; }
 
@@ -88,6 +89,7 @@ private:
     unsigned long m_lastService, m_lastCall;
     std::map<unsigned long, std::string> m_calls;   // ours, not answered yet
     bool m_opening;                         // OpenMedia has not been answered
+    bool m_started, m_mediaFailed;          // the medium that is open: Start has come; it cannot be played
     DslrMessage m_open;                     // the call; its arguments are not valid any more
 };
 

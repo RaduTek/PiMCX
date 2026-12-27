@@ -15,6 +15,7 @@ using std::string;
 
 #define SLICE_MS        20
 #define RUN_MS          10000               // until the graph has to run
+#define CUE_MS          3000                // files: OpenMedia waits this long for the first picture
 #define SAME_PLACE_MS   1500                // Start with the current time is not a seek
 #define LOG_MS          10000
 #define TITLE           L"PiMCX video"
@@ -198,7 +199,8 @@ void GraphPlayer::Run()
         if (m_rtsp) Log("closing at %lu ms; %s", (unsigned long)m_position, m_feed.Status().c_str());
         else Log("closing at %lu ms, %lu requests", (unsigned long)m_position, m_relay.Requests());
     }
-    if (!ok && !m_end && !m_rtsp && m_relay.Kind() != NULL && !m_relay.Url().empty()) Explain();
+    // With controls the graph was complete, and only a filter has failed
+    if (!ok && !m_end && !m_rtsp && m_control == NULL && m_relay.Kind() != NULL && !m_relay.Url().empty()) Explain();
     // Filters must not wait for data any more when they stop
     m_relay.Cancel();
     m_feed.Cancel();
@@ -327,7 +329,39 @@ bool GraphPlayer::Finish()
     if (m_rtsp) m_feed.Seek(0);
     hr = m_control->Pause();
     if (FAILED(hr)) Log("ERROR Pause 0x%08lX", hr);
-    return SUCCEEDED(hr);
+    return SUCCEEDED(hr) && (m_rtsp || Cue());
+}
+
+// Waits for the first picture and sound. A decoder that cannot play the file says so only
+// now, and Media Center offers another form or shows an error only if OpenMedia is refused.
+bool GraphPlayer::Cue()
+{
+    DWORD start = GetTickCount(), took;
+    OAFilterState state;
+    HRESULT hr;
+    MSG msg;
+
+    while (!m_end) {
+        while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) continue;
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        hr = m_control->GetState(0, &state);
+        Events();
+        if (m_state == STATE_FAILED) return false;
+        took = GetTickCount() - start;
+        if (SUCCEEDED(hr) && hr != VFW_S_STATE_INTERMEDIATE) {
+            Log("first picture or sound after %lu ms", took);
+            return true;
+        }
+        if (took > CUE_MS) {
+            Log("no picture or sound after %lu ms (0x%08lX)", took, hr);
+            return true;                    // a slow PC; Play waits longer
+        }
+        MsgWaitForMultipleObjects(0, NULL, FALSE, SLICE_MS, QS_ALLINPUT);
+    }
+    return false;
 }
 
 static void GuidText(const GUID &g, char *text)
@@ -708,8 +742,10 @@ void GraphPlayer::Fail(const char *why, long code)
     Log("ERROR %s (0x%08lX)", why, code);
     m_state = STATE_FAILED;
     m_winding = m_starting = m_filling = false;
-    m_control->Stop();
+    if (m_opening) return;                  // OpenMedia is refused, then Release stops the graph
+    // First the event: a decoder that has failed can take seconds to stop
     m_host->OnPlayerEvent(PLAYER_DISCONNECTED);
+    m_control->Stop();
 }
 
 void GraphPlayer::Command()

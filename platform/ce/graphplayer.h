@@ -63,6 +63,7 @@ private:
     bool Build();
     bool BuildFeed();
     bool Finish();
+    bool Cue();
     void Fill();
     void Explain();
     void Release();

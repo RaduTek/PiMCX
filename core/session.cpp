@@ -20,6 +20,7 @@ const char SESSION_DEFAULT_CAPS[] =
 #define MAX_LOG_BYTES       48
 #define E_INVALID_REQUEST   0x80004007u     // [MS-DMCT] 2.2.1.1.2
 #define E_INVALID_STREAM    0x800DFF01u
+#define E_MEDIA_FAILED      0x80004005u     // E_FAIL
 
 static const struct {
     DslrGuid id;
@@ -67,7 +68,8 @@ static bool Arg(const DslrMessage &m, size_t index, unsigned long *v)
 
 Session::Session()
     : m_host(NULL), m_heartbeats(0), m_muted(0), m_volume(65535), m_mediaOpen(false), m_queries(0), m_events(0),
-      m_lastService(0), m_lastCall(0), m_opening(false)
+      m_lastService(0), m_lastCall(0), m_opening(false), m_started(false),
+      m_mediaFailed(false)
 {
     memset(&m_open, 0, sizeof(m_open));
 }
@@ -156,13 +158,19 @@ void Session::Answer(int channel, const DslrMessage &m)
 void Session::MediaEvent(MediaEventKind kind)
 {
     const char *name = kind == MEDIA_BUFFERED ? "event BUFFERING_STOP" : kind == MEDIA_ENDED ? "event END_OF_MEDIA" :
-        "event RTSP_DISCONNECT";
+        "event END_OF_MEDIA with an error";
 
+    if (kind == MEDIA_DISCONNECTED) {
+        m_mediaFailed = true;
+        if (!m_started) return;             // the PC would ignore it; Start sends it
+    }
     if (m_events == 0) {
         m_host->OnLog(string("avctrl: ") + name + ": the PC has not asked for events");
         return;
     }
-    Call(CHANNEL_MEDIA, m_events, 0, Param(0) + Param(kind), name);
+    // Media Center does nothing at all after RTSP_DISCONNECT, with or without an error code
+    if (kind == MEDIA_DISCONNECTED) Call(CHANNEL_MEDIA, m_events, 0, Param(E_MEDIA_FAILED) + Param(MEDIA_ENDED), name);
+    else Call(CHANNEL_MEDIA, m_events, 0, Param(0) + Param(kind), name);
 }
 
 void Session::Request(int channel, const DslrMessage &m)
@@ -325,6 +333,7 @@ void Session::OpenMediaDone(bool ok)
     if (!m_opening) return;
     m_opening = false;
     m_mediaOpen = ok;
+    m_started = m_mediaFailed = false;
     m_queries = 0;
     if (ok) m_host->OnVolume(m_muted ? 0 : m_volume);
     m_host->OnLog(ok ? "avctrl: OpenMedia succeeded" : "avctrl: OpenMedia refused");
@@ -400,6 +409,8 @@ void Session::MediaCall(int channel, const DslrMessage &m)
             (wanted < 0 ? "-" + Number(0 - wanted) : Number(wanted)) + " of 1000" +
             (granted == wanted ? "" : ", but it gets " + Number(granted)));
         Reply(channel, m, m_mediaOpen ? DSLR_S_OK : E_INVALID_REQUEST, PutRate(granted));
+        m_started = m_mediaOpen;
+        if (m_started && m_mediaFailed) MediaEvent(MEDIA_DISCONNECTED);
         break;
     case 3:     // Pause
     case 4:     // not in the specification; Stop, as SoftSled2 takes it

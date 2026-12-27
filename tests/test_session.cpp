@@ -136,6 +136,47 @@ static void TestOpenLater(Session *s, Host *h)
     h->later = false;
 }
 
+static bool LastIsFailure(const Host &h)
+{
+    DslrMessage m;
+
+    return DslrParse((const unsigned char *)h.sent.back().data(), h.sent.back().size(), &m) != 0 &&
+        m.call == DSLR_REQUEST && m.serviceHandle == 1 && m.functionHandle == 0 &&
+        string((const char *)m.args, m.argsSize) == B32(0x80004005) + B32(2);
+}
+
+// The PC ignores events before Start, so a failure waits for it
+static void TestFailure(Session *s, Host *h)
+{
+    const string args = B32(0) + B32(0) + B32(0) + B32(1) + B32(0x3F800000) + B32(0) + B32(0);
+    string call, start;
+    size_t n;
+    int i;
+
+    h->later = true;
+    for (i = 0; i < 2; i++) {               // the second medium knows nothing of the first one
+        call = OpenCall();
+        s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+        s->OpenMediaDone(true);
+        n = h->sent.size();
+        s->MediaEvent(MEDIA_DISCONNECTED);
+        CHECK(h->sent.size() == n);
+        start = B32(16) + string("\0\1", 2) + B32(DSLR_REQUEST) + B32(++s_request) + B32(1) + B32(2) +
+            B32((unsigned long)args.size()) + string(2, '\0') + args;
+        s->Receive(CHANNEL_MEDIA, (const unsigned char *)start.data(), start.size());
+        CHECK(h->sent.size() == n + 2 && LastIsFailure(*h));
+    }
+    call = OpenCall();
+    s->Receive(CHANNEL_MEDIA, (const unsigned char *)call.data(), call.size());
+    s->OpenMediaDone(true);
+    Call(s, h, CHANNEL_MEDIA, 1, 2, args);  // checks that there is only the reply
+    n = h->sent.size();
+    s->MediaEvent(MEDIA_DISCONNECTED);
+    CHECK(h->sent.size() == n + 1 && LastIsFailure(*h));
+    CHECK(Call(s, h, CHANNEL_MEDIA, 1, 1, "") == B32(0));     // CloseMedia
+    h->later = false;
+}
+
 // We call the PC's event service
 static void TestEvents(Session *s, Host *h)
 {
@@ -158,6 +199,7 @@ static void TestEvents(Session *s, Host *h)
     s->MediaEvent(MEDIA_ENDED);
     CHECK(DslrParse((const unsigned char *)h->sent.back().data(), h->sent.back().size(), &m) != 0);
     CHECK(m.serviceHandle == 1 && m.functionHandle == 0 && string((const char *)m.args, m.argsSize) == B32(0) + B32(2));
+    TestFailure(s, h);
 }
 
 static void TestSession()
