@@ -15,7 +15,7 @@ using std::string;
 enum {
     ID_NEXT = 1, ID_BACK, ID_SETTINGS, ID_CANCEL, ID_YES, ID_NO,
     ID_CONNECT, ID_AUTO_CONNECT, ID_PAIR, ID_FORGET,
-    ID_SOUND_AUTO, ID_SOUND_HDMI, ID_SOUND_JACK, ID_MENU_SOUNDS, ID_GRAPHICS, ID_TEST_REMOTE,
+    ID_SOUND_AUTO, ID_SOUND_HDMI, ID_SOUND_JACK, ID_MENU_SOUNDS, ID_GRAPHICS, ID_1080, ID_720, ID_480, ID_TEST_REMOTE,
     ID_RESTART, ID_POWER_OFF, ID_EXIT,
     ID_TABS = 100
 };
@@ -195,6 +195,10 @@ void SetupFlow::ShowSettings(int direction, int tab, int focus)
     p.AddCheck(ID_MENU_SOUNDS, "Play sounds when moving through menus", s.menuSounds);
     p.AddTab(ID_TABS + TAB_PICTURE, "picture");
     p.AddBody("Resolution of the TV: " + m_device->Screen());
+    p.AddBody("Media Center's menus, from the next connection on");
+    p.AddRadio(ID_1080, "1920 x 1080, sharpest", s.lines == 1080);
+    p.AddRadio(ID_720, "1280 x 720", s.lines == 720);
+    p.AddRadio(ID_480, "848 x 480, fastest", s.lines == 480);
     p.AddCheck(ID_GRAPHICS, "Draw Media Center with the graphics processor", s.graphics);
     p.AddTab(ID_TABS + TAB_REMOTE, "remote");
     p.AddItem(ID_TEST_REMOTE, "Test the buttons");
@@ -423,6 +427,7 @@ void SetupFlow::ChosenSetting(int id)
     s.autoConnect = m_device->Pc().empty() ? s.autoConnect : p.Checked(ID_AUTO_CONNECT);
     s.menuSounds = p.Checked(ID_MENU_SOUNDS);
     s.graphics = p.Checked(ID_GRAPHICS);
+    s.lines = p.Checked(ID_1080) ? 1080 : p.Checked(ID_720) ? 720 : p.Checked(ID_480) ? 480 : s.lines;
     if (s.output != SOUND_FIXED)
         s.output = p.Checked(ID_SOUND_HDMI) ? SOUND_HDMI : p.Checked(ID_SOUND_JACK) ? SOUND_JACK : SOUND_AUTOMATIC;
     m_device->SetSettings(s);

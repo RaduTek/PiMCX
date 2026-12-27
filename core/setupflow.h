@@ -20,6 +20,7 @@ struct SetupSettings
     bool menuSounds;
     bool autoConnect;           // when the program starts
     bool graphics;              // OpenGL ES
+    int lines;                  // of Media Center's picture: 1080, 720, 480; others are not offered, but kept
 };
 
 enum SetupAction

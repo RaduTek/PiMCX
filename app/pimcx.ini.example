@@ -1,11 +1,12 @@
 ; Pairing writes pimcx.ini with Host, User, Password and Port. To fill it in by
 ; hand, copy this file to pimcx.ini next to pimcx.exe on the device.
-; Never commit the filled-in file. The setup screens write AutoConnect, Sounds and
-; OpenGL to settings.ini, which wins over this file.
+; Never commit the filled-in file. The setup screens write AutoConnect, Sounds, OpenGL,
+; Width and Height to settings.ini, which wins over this file.
 Host=
 User=
 Password=
 Port=3390
+; Of Media Center's menus
 Width=1280
 Height=720
 ; 1 = put a channel header in front of our replies (what SoftSled2 does)

@@ -27,8 +27,8 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   powerline adapter. A TCP forwarder on the PC, which confirms the data at once, made it 0.05-0.13 s with either. Not
   used: a cable is fast enough without it. For slow connections it is kept as `pcsetup/Forwarder.cs`.
 - The now playing screen took 230 ms per frame before drawing stopped allocating memory; not measured since.
-- The Pi 1 is untested and has no SDK yet. Is software composition fast enough there? Fallbacks: fewer animations, or a
-  960x540 UI.
+- The Pi 1 is untested and has no SDK yet. Is composition fast enough there? Fallbacks: fewer animations, or the 480p
+  menus of the settings.
 - The specification only names the animation curves (ease in, S-curve and so on); their shapes in
   `core/scene` are assumed. Compare the movement with Media Center on the PC.
 - What a gradient's colour mask does to the colours (`core/scene`: 0 = no effect, per channel) is concluded from
@@ -72,6 +72,11 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   copies each YV12 frame into one of three buffers of the overlay, so that none is written while it may be on the screen.
 
 ## Open questions
+- **1080p menus** (settings, picture): sharp, and 59 frames a second in the Start menu of the Pi 3, but with little time to spare. Not tried
+  with a video playing or in large libraries. Until then 720p stays the default.
+- **The program's own screens** are always drawn at 1280x720 and scaled. To follow the setting, `core/ui` has to make text and
+  artwork at the real size; `Ui::Layout` only scales the places.
+- **Pi 1:** nothing has been tried there yet, neither the speed of OpenGL ES nor whether 480p helps.
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
 - Videos of an add-in on a server that needs its host name do not play, because Media Center sends only the address. Playing the

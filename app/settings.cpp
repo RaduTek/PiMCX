@@ -127,7 +127,8 @@ BOOL WriteChoices(void)
     ExePath(L"settings.ini", path);
     h = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
-    sprintf(text, "AutoConnect=%d\r\nSounds=%d\r\nOpenGL=%d\r\n", g_settings.connect != 0, g_settings.sounds != 0, g_settings.opengl != 0);
+    sprintf(text, "AutoConnect=%d\r\nSounds=%d\r\nOpenGL=%d\r\nWidth=%d\r\nHeight=%d\r\n", g_settings.connect != 0, g_settings.sounds != 0,
+        g_settings.opengl != 0, g_settings.width, g_settings.height);
     ok = WriteFile(h, text, (DWORD)strlen(text), &done, NULL) && done == strlen(text);
     FlushFileBuffers(h);
     CloseHandle(h);

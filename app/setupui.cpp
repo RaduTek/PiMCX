@@ -60,6 +60,7 @@ public:
         }
         s.menuSounds = g_settings.sounds != FALSE;
         s.graphics = g_settings.opengl != FALSE;
+        s.lines = g_settings.height;
         s.autoConnect = g_settings.connect != FALSE;
         return s;
     }
@@ -76,6 +77,10 @@ public:
         }
         g_settings.sounds = s.menuSounds;
         g_settings.opengl = s.graphics;
+        if (s.lines != g_settings.height) {
+            g_settings.height = s.lines;
+            g_settings.width = s.lines == 480 ? 848 : s.lines * 16 / 9;     // a multiple of 8
+        }
         g_settings.connect = s.autoConnect;
         if (!WriteChoices()) LogPost("ERROR ", "cannot write settings.ini");
     }

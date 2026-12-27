@@ -33,6 +33,7 @@ public:
     {
         settings.output = SOUND_AUTOMATIC;
         settings.menuSounds = settings.autoConnect = settings.graphics = true;
+        settings.lines = 720;
     }
     NetworkDevice *Network() { return this; }
     SetupSettings Settings() { return settings; }
@@ -265,6 +266,15 @@ static void TestSettings(void)
     CHECK(d.settings.output == SOUND_JACK && d.settings.autoConnect);
     Press(&f, "Play sounds when moving through menus");
     CHECK(!d.settings.menuSounds);
+    CHECK(d.settings.lines == 720);
+    Press(&f, "1920 x 1080, sharpest");
+    CHECK(d.settings.lines == 1080 && d.settings.output == SOUND_JACK && d.settings.graphics);
+    d.settings.lines = 600;                         // by hand: stays with other changes
+    f.Key(UI_KEY_BACK);
+    Press(&f, "Settings");
+    Press(&f, "Draw Media Center with the graphics processor");
+    CHECK(d.settings.lines == 600 && !d.settings.graphics);
+    Press(&f, "HDMI");
     // Not interrupted
     f.Event(EVENT_CREDENTIALS, "", 0);
     CHECK(d.DidNothing());

@@ -38,7 +38,8 @@ that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can sh
 - **network**: IP settings of the wired network, kept in the registry (`Parms/TcpIp` of the adapter) and used at once. Wi-Fi has
   pages (`core/netpages`), but no driver yet.
 - **sound**: `Destination` of CEonPi's `VcAudio` driver, used from the next sound on; sounds of Media Center's menus.
-- **picture**: OpenGL ES or software. **remote**: shows the name of each button. **power**: restart, power off, and exit if there is
+- **picture**: size of Media Center's menus (`Width` and `Height`; on a Pi 3 a frame of the Start menu takes 11-17 ms to draw at 1080p,
+  4-6 ms at 720p, 2-3 ms at 480p), OpenGL ES or software. **remote**: shows the name of each button. **power**: restart, power off, and exit if there is
   a desktop.
 
 | Option | |
