@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, "" };
+Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, FALSE, "" };
 
 void ExePath(const WCHAR *name, WCHAR *path)
 {
@@ -59,6 +59,7 @@ static void Setting(const char *name, const char *value)
     else if (_stricmp(name, "Files") == 0) g_settings.files = atoi(value) != 0;
     else if (_stricmp(name, "OpenGL") == 0) g_settings.opengl = atoi(value) != 0;
     else if (_stricmp(name, "AutoConnect") == 0) g_settings.connect = atoi(value) != 0;
+    else if (_stricmp(name, "SkipKeys") == 0) g_settings.skip = atoi(value) != 0;
     else if (_stricmp(name, "Display") == 0) g_settings.display = atoi(value) != 0;
     else Log("settings: unknown setting \"%.32s\" ignored", name);
 }
@@ -119,7 +120,7 @@ BOOL ReadSettings(void)
 BOOL WriteChoices(void)
 {
     WCHAR path[MAX_PATH];
-    char text[128];
+    char text[256];
     HANDLE h;
     DWORD done = 0;
     BOOL ok;
@@ -127,8 +128,8 @@ BOOL WriteChoices(void)
     ExePath(L"settings.ini", path);
     h = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
-    sprintf(text, "AutoConnect=%d\r\nSounds=%d\r\nOpenGL=%d\r\nWidth=%d\r\nHeight=%d\r\n", g_settings.connect != 0, g_settings.sounds != 0,
-        g_settings.opengl != 0, g_settings.width, g_settings.height);
+    sprintf(text, "AutoConnect=%d\r\nSounds=%d\r\nOpenGL=%d\r\nWidth=%d\r\nHeight=%d\r\nSkipKeys=%d\r\n", g_settings.connect != 0, g_settings.sounds != 0,
+        g_settings.opengl != 0, g_settings.width, g_settings.height, g_settings.skip != 0);
     ok = WriteFile(h, text, (DWORD)strlen(text), &done, NULL) && done == strlen(text);
     FlushFileBuffers(h);
     CloseHandle(h);

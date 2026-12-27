@@ -34,7 +34,7 @@ template <class T> static void Drop(T **p)
 }
 
 GraphPlayer::GraphPlayer()
-    : m_host(NULL), m_thread(NULL), m_wantStart(false), m_wantPause(false), m_wantWind(false), m_windDirection(0),
+    : m_host(NULL), m_thread(NULL), m_wantStart(false), m_wantPause(false), m_wantWind(false), m_windDirection(0), m_skip(0),
       m_startMs(-1), m_startRate(1000), m_rtsp(false), m_opening(false), m_end(false), m_volume(65535), m_duration(0), m_position(0),
       m_state(STATE_FAILED), m_winding(false), m_picture(false), m_speeds(false), m_graph(NULL), m_control(NULL), m_event(NULL), m_seeking(NULL),
       m_audio(NULL), m_video(NULL), m_window(NULL), m_width(0), m_height(0), m_codedWidth(0), m_starting(false),
@@ -58,6 +58,7 @@ bool GraphPlayer::Open(const string &url, GraphPlayerHost *host)
     m_rtsp = url.compare(0, 5, "rtsp:") == 0;
     m_host = host;
     m_end = m_wantStart = m_wantPause = m_wantWind = m_winding = m_picture = m_speeds = false;
+    m_skip = 0;
     m_opening = true;
     m_early.clear();
     m_state = STATE_READY;
@@ -90,6 +91,7 @@ void GraphPlayer::Start(long ms, long rate)
     EnterCriticalSection(&m_lock);
     m_wantStart = true;
     m_wantPause = m_wantWind = false;
+    m_skip = 0;
     m_startMs = ms;
     m_startRate = MediaPlayer::MediaRate(rate);
     LeaveCriticalSection(&m_lock);
@@ -121,6 +123,19 @@ bool GraphPlayer::Wind(int direction)
     LeaveCriticalSection(&m_lock);
     if (ok) SetEvent(m_wake);
     return ok;
+}
+
+bool GraphPlayer::Skip(long ms)
+{
+    State state = m_state;
+    bool ok = state == STATE_PLAYING || state == STATE_PAUSED || (state == STATE_SCANNING && m_winding);
+
+    if (!ok) return false;
+    EnterCriticalSection(&m_lock);
+    m_skip += ms;                           // each press counts
+    LeaveCriticalSection(&m_lock);
+    SetEvent(m_wake);
+    return true;
 }
 
 //------------------------------------------------------------------------------
@@ -751,7 +766,7 @@ void GraphPlayer::Fail(const char *why, long code)
 void GraphPlayer::Command()
 {
     bool start, pause, wind;
-    long ms, rate;
+    long ms, rate, skip;
     int direction;
     HRESULT hr;
 
@@ -762,6 +777,8 @@ void GraphPlayer::Command()
     direction = m_windDirection;
     ms = m_startMs;
     rate = m_startRate;
+    skip = m_skip;
+    m_skip = 0;
     m_wantStart = m_wantPause = m_wantWind = false;
     LeaveCriticalSection(&m_lock);
     if (m_state == STATE_FAILED) return;
@@ -780,6 +797,7 @@ void GraphPlayer::Command()
         hr = m_control->Pause();
         Log("paused at %lu ms (0x%08lX)", (unsigned long)m_position, hr);
     }
+    if (skip != 0) DoSkip(skip);
 }
 
 // The sound is the clock of a graph, but at other speeds there is none. The graph has
@@ -892,6 +910,32 @@ void GraphPlayer::DoWind(int direction)
         return;
     }
     DoScan(m_position, direction > 0 ? RATES[i] : -RATES[i]);
+}
+
+void GraphPlayer::DoSkip(long ms)
+{
+    long to = (long)m_position + ms;
+
+    if (m_state != STATE_PLAYING && m_state != STATE_PAUSED && !(m_state == STATE_SCANNING && m_winding)) return;
+    Log("skip from %lu ms to %ld ms", (unsigned long)m_position, to);
+    m_winding = false;
+    if (to < 0) to = 0;
+    if (m_duration != 0 && (unsigned long)to >= m_duration) {
+        if (m_state == STATE_PAUSED) return;
+        m_control->Pause();
+        m_starting = m_filling = false;
+        m_position = m_duration;
+        m_state = STATE_ENDED;
+        m_host->OnPlayerEvent(PLAYER_ENDED);
+        return;
+    }
+    if (m_state == STATE_PAUSED) {
+        Seek(to);
+        return;
+    }
+    m_quiet = true;
+    m_state = STATE_SCANNING;               // for DoStart: another place, however near
+    DoStart(to, 1000);
 }
 
 // As in MediaPlayer: the graph waits, and the position moves by the clock

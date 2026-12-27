@@ -44,6 +44,12 @@ public:
     // 1 = forward, -1 = back, each time faster; 0 = play from there. The host gets no event,
     // except at the end of the medium. False: does not apply now, so it is Media Center's.
     bool Wind(int direction);
+    bool Winding() const { return m_winding || m_wantWind; }
+    // Or winding
+    bool Playing() const { return (m_state == STATE_PLAYING || m_state == STATE_SCANNING) && !m_wantPause; }
+    // Plays from another place, so many ms from here; in a pause it stays paused. The host gets
+    // an event only at the end of the medium. False: there is nothing to skip in.
+    bool Skip(long ms);
     void SetVolume(unsigned long volume) { m_volume = volume; }     // 0 to 65535
     unsigned long DurationMs() const { return m_duration; }
     unsigned long PositionMs() const { return m_position; }
@@ -63,6 +69,7 @@ private:
     void Command();
     void DoStart(long ms, long rate);
     void DoWind(int direction);
+    void DoSkip(long ms);
     void DoScan(unsigned long ms, long rate);
     void Scan();
     unsigned long Ms(unsigned long frames) const;
@@ -81,9 +88,10 @@ private:
     AudioSink *m_sink;
     MediaPlayerHost *m_host;
     HANDLE m_thread;
-    CRITICAL_SECTION m_lock;                // for the next seven
+    CRITICAL_SECTION m_lock;                // for the next eight
     bool m_wantStart, m_wantPause, m_wantWind;
     int m_windDirection;
+    long m_skip;                            // 0: not wanted
     long m_startMs, m_startRate;
     volatile bool m_end;
     volatile unsigned long m_volume, m_duration, m_position;

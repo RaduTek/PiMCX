@@ -96,6 +96,7 @@ struct Settings
     int port, width, height;
     int compress;                               // of the RDP connection; -1: as the control wants
     BOOL wrap, record, display, sounds, files;
+    BOOL skip;                                  // Rewind and Fast forward skip instead of winding
     BOOL opengl;                                // FALSE: draws in software
     BOOL connect;                               // to the known PC when the program starts
     BOOL compare;                               // -compare: draws both ways and compares
@@ -177,12 +178,17 @@ bool PlaybackOpen(const std::string &url);
 void PlaybackClose(void);
 long PlaybackPlay(long ms, long rate);          // the rate it takes
 void PlaybackPause(void);
+void PlaybackIgnorePause(void);                 // the next one, if it comes soon
 void PlaybackVolume(unsigned long volume);
 unsigned long PlaybackDuration(void);
 unsigned long PlaybackPosition(void);
 void PlaybackOpened(WPARAM ok, LPARAM number);
 void PlaybackEvent(WPARAM kind, LPARAM number);
 bool PlaybackWind(int direction);               // false: the button is only for Media Center
+bool PlaybackWinding(void);                     // because of PlaybackWind
+bool PlaybackPlaying(void);                     // or winding
+bool PlaybackSkip(long ms);                     // from here; false: nothing plays
+bool PlaybackHasSpeeds(void);                   // Media Center winds it itself
 bool PlaybackIsFile(void);                      // played by CE's filters, not as PCM
 bool PlaybackWindingVideo(void);
 unsigned long PlaybackQosConnections(void);

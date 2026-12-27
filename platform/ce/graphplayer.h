@@ -47,6 +47,10 @@ public:
     void Start(long ms, long rate);
     void Pause();
     bool Wind(int direction);               // false: the button is only for Media Center
+    bool Winding() const { return m_winding || m_wantWind; }
+    bool Playing() const { return (m_state == STATE_PLAYING || m_state == STATE_SCANNING) && !m_wantPause; }
+    bool Skip(long ms);
+    bool HasSpeeds() const { return m_speeds; }     // Media Center winds it
     bool WindingVideo() const { return m_winding && m_picture; }
     void SetVolume(unsigned long volume) { m_volume = volume; }
     unsigned long DurationMs() const { return m_duration; }
@@ -71,6 +75,7 @@ private:
     void Command();
     void DoStart(long ms, long rate);
     void DoWind(int direction);
+    void DoSkip(long ms);
     void DoScan(unsigned long ms, long rate);
     void Scan();
     // The feed has pictures at another speed, from the PC or, if m_winding, one by one
@@ -97,9 +102,10 @@ private:
     FeedSource m_feedSource;
     bool m_rtsp;                            // which of them
     HANDLE m_thread, m_wake;
-    CRITICAL_SECTION m_lock;                // for the next seven and m_early
+    CRITICAL_SECTION m_lock;                // for the next eight and m_early
     bool m_wantStart, m_wantPause, m_wantWind;
     int m_windDirection;
+    long m_skip;                            // 0: not wanted
     long m_startMs, m_startRate;
     bool m_opening;
     std::vector<std::string> m_early;       // log lines that wait for the answer to Open

@@ -14,6 +14,8 @@
 #include "../platform/shared/qosport.h"
 #include "../platform/shared/waveout.h"
 
+#define IGNORE_PAUSE_MS     1500
+
 static WaveOut s_music;             // belongs to s_player
 static MediaPlayer s_player;        // RTSP: music as PCM
 static GraphPlayer s_graph;         // HTTP: original files; RTSP: Windows Media
@@ -87,8 +89,16 @@ long PlaybackPlay(long ms, long rate)
     return MediaPlayer::MediaRate(rate);
 }
 
+static DWORD s_ignoreTick;          // 0: no
+
+void PlaybackIgnorePause(void) { s_ignoreTick = GetTickCount() | 1; }
+
 void PlaybackPause(void)
 {
+    DWORD tick = s_ignoreTick;
+
+    s_ignoreTick = 0;
+    if (tick != 0 && GetTickCount() + 1 - tick < IGNORE_PAUSE_MS) return;
     if (s_fGraph) s_graph.Pause();
     else s_player.Pause();
 }
@@ -102,6 +112,10 @@ void PlaybackVolume(unsigned long volume)
 unsigned long PlaybackDuration(void) { return s_fGraph ? s_graph.DurationMs() : s_player.DurationMs(); }
 unsigned long PlaybackPosition(void) { return s_fGraph ? s_graph.PositionMs() : s_player.PositionMs(); }
 bool PlaybackWind(int direction) { return s_fGraph ? s_graph.Wind(direction) : s_player.Wind(direction); }
+bool PlaybackWinding(void) { return s_fGraph ? s_graph.Winding() : s_player.Winding(); }
+bool PlaybackPlaying(void) { return s_fGraph ? s_graph.Playing() : s_player.Playing(); }
+bool PlaybackSkip(long ms) { return s_fGraph ? s_graph.Skip(ms) : s_player.Skip(ms); }
+bool PlaybackHasSpeeds(void) { return s_fGraph && s_graph.HasSpeeds(); }
 bool PlaybackIsFile(void) { return s_fGraph != FALSE; }
 bool PlaybackWindingVideo(void) { return s_fGraph && s_graph.WindingVideo(); }
 unsigned long PlaybackQosConnections(void) { return s_qosPort.Connections(); }

@@ -19,6 +19,7 @@ struct SetupSettings
     SoundOutput output;
     bool menuSounds;
     bool autoConnect;           // when the program starts
+    bool skipKeys;              // Rewind and Fast forward skip 10 s back and 30 s forward
     bool graphics;              // OpenGL ES
     int lines;                  // of Media Center's picture: 1080, 720, 480; others are not offered, but kept
 };

@@ -34,6 +34,7 @@ public:
         settings.output = SOUND_AUTOMATIC;
         settings.menuSounds = settings.autoConnect = settings.graphics = true;
         settings.lines = 720;
+        settings.skipKeys = false;
     }
     NetworkDevice *Network() { return this; }
     SetupSettings Settings() { return settings; }
@@ -273,8 +274,14 @@ static void TestSettings(void)
     f.Key(UI_KEY_BACK);
     Press(&f, "Settings");
     Press(&f, "Draw Media Center with the graphics processor");
-    CHECK(d.settings.lines == 600 && !d.settings.graphics);
+    CHECK(d.settings.lines == 600 && !d.settings.graphics && !d.settings.skipKeys);
+    Press(&f, "Skip 10 seconds back or 30 seconds forward");
+    CHECK(d.settings.skipKeys && d.settings.lines == 600);
+    Press(&f, "Keep going until Play, faster with each press");
+    CHECK(!d.settings.skipKeys);
+    Press(&f, "Skip 10 seconds back or 30 seconds forward");
     Press(&f, "HDMI");
+    CHECK(d.settings.skipKeys);
     // Not interrupted
     f.Event(EVENT_CREDENTIALS, "", 0);
     CHECK(d.DidNothing());

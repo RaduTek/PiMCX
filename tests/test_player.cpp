@@ -500,6 +500,57 @@ static void TestScan()
     if (s_failed != before) host.Show();
 }
 
+static void TestSkip()
+{
+    Server server(KIND_PCM);
+    Host host;
+    Sink sink;
+    MediaPlayer player;
+    unsigned long position;
+    int before = s_failed;
+
+    CHECK(!player.Skip(1000));
+    server.Begin();
+    CHECK(player.Open(server.Url("rtsp"), &sink, &host) && Wait(host.opened) && host.ok);
+    CHECK(!player.Skip(1000));
+    player.Start(0, 1000);
+    CHECK(Wait(host.buffered));
+    CHECK(player.Skip(1000) && player.Skip(1000));      // both count
+    Sleep(400);
+    position = player.PositionMs();
+    CHECK(position >= 2000 && position < 3500 && sink.all.size() > 0 && !sink.paused && server.Asked("npt="));
+    CHECK(player.Skip(-1000));                          // near, but another place
+    Sleep(50);
+    CHECK(player.PositionMs() < position && player.PositionMs() >= 1000);
+    CHECK(player.Skip(-10000));
+    Sleep(300);
+    CHECK(player.PositionMs() < 2000 && sink.all.size() > 0 && Right(sink.all, 0, -1, false));
+    CHECK(player.Wind(1) && player.Winding() && player.Playing());
+    Sleep(50);
+    CHECK(player.Skip(1000));
+    Sleep(50);
+    CHECK(!player.Winding());
+    CHECK(host.events.size() == 1);                     // Media Center has not heard of any of this
+    player.Pause();
+    Sleep(100);
+    position = player.PositionMs();
+    CHECK(player.Skip(1000));
+    Sleep(100);
+    CHECK(!player.Playing() && player.PositionMs() == position + 1000 && sink.paused && host.events.size() == 1);
+    CHECK(player.Skip(30000));                          // paused: not to the end
+    Sleep(50);
+    CHECK(player.PositionMs() == position + 1000 && host.events.size() == 1);
+    player.Start(-1, 1000);
+    Sleep(300);
+    CHECK(player.PositionMs() >= position + 1000 && player.PositionMs() < position + 2500);
+    CHECK(player.Skip(30000) && Wait(host.ended));
+    CHECK(player.PositionMs() == 5996 && !player.Skip(-1000));
+    player.Close();
+    CHECK(!player.Skip(1000));
+    server.End();
+    if (s_failed != before) host.Show();
+}
+
 // Fast forward and rewind that Media Center does not know about
 static void TestWind()
 {
@@ -599,6 +650,7 @@ int main()
     TestPauseAndSeek();
     TestScan();
     TestWind();
+    TestSkip();
     TestRefused(KIND_500, "rtsp", "500 Internal");
     TestRefused(KIND_MP3, "rtsp", "*** audio: MPA");
     TestTrouble();

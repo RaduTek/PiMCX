@@ -92,6 +92,8 @@ const RemoteButton *RemoteFindKey(unsigned long key)
     case 0x5C:  return RemoteFindCommand(0x0D);
     case 0x5F:  return RemoteFindCommand(REMOTE_POWER);     // sleep key
     case 0x5D:  return RemoteFindCommand(0x0F);     // menu key
+    case 0x7C:  return RemoteFindCommand(0x15);     // F13 and F14, as cir.dll sends rewind and fast forward
+    case 0x7D:  return RemoteFindCommand(0x14);
     case 0xB0:  return RemoteFindCommand(0x1A);     // media keys: next, previous, stop, play/pause
     case 0xB1:  return RemoteFindCommand(0x1B);
     case 0xB2:  return RemoteFindCommand(0x19);

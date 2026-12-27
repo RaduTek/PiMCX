@@ -184,6 +184,10 @@ From the M0 capture:
 
 [MS-DMCT], the events also confirmed on the device:
 - Start has a time in ms, but GetDuration and GetPosition answer in units of 10 ms.
+- **Media Center asks for the position about 9 times a second, but its clock follows it only forward.** When it moves back without a Start of
+  its own, Media Center goes on counting by itself, also for the rest of the medium. Seen to correct it: a Rewind button (where it cannot
+  wind the medium, it reads the position again and does nothing else) and Play after a pause. Event 1 and Play without a pause do not. In a pause
+  it does not ask for the position, and Rewind is taken as Play.
 - With RegisterMediaEventCallback the PC names a service that the extender creates **on the PC** (function 0 of service 0)
   and calls (function 0: error code, event): 1 = sound or picture has started, 2 = end, 3 = connection lost.
 - **When a medium fails:** Media Center ignores event 3, before and after Start, with error code 0 or 0x80004005: "Buffering" or a black

@@ -28,7 +28,7 @@ using std::string;
 
 MediaPlayer::MediaPlayer()
     : m_sink(NULL), m_host(NULL), m_thread(NULL), m_wantStart(false), m_wantPause(false), m_wantWind(false),
-      m_windDirection(0), m_startMs(-1), m_startRate(1000), m_end(false),
+      m_windDirection(0), m_skip(0), m_startMs(-1), m_startRate(1000), m_end(false),
       m_volume(65535), m_duration(0), m_position(0), m_volumeSet(0), m_state(STATE_FAILED), m_winding(false),
       m_other(false)
 {
@@ -49,6 +49,7 @@ bool MediaPlayer::Open(const string &url, AudioSink *sink, MediaPlayerHost *host
     m_sink = sink;
     m_host = host;
     m_end = m_wantStart = m_wantPause = m_wantWind = m_winding = m_other = false;
+    m_skip = 0;
     m_state = STATE_READY;
     m_duration = m_position = 0;
     m_thread = CreateThread(NULL, 0, ThreadProc, this, 0, NULL);
@@ -74,6 +75,7 @@ void MediaPlayer::Start(long ms, long rate)
     EnterCriticalSection(&m_lock);
     m_wantStart = true;
     m_wantPause = m_wantWind = false;
+    m_skip = 0;
     m_startMs = ms;
     m_startRate = MediaRate(rate);
     LeaveCriticalSection(&m_lock);
@@ -102,6 +104,18 @@ bool MediaPlayer::Wind(int direction)
     }
     LeaveCriticalSection(&m_lock);
     return ok;
+}
+
+bool MediaPlayer::Skip(long ms)
+{
+    State state = m_state;
+    bool ok = state == STATE_PLAYING || state == STATE_PAUSED || (state == STATE_SCANNING && m_winding);
+
+    if (!ok) return false;
+    EnterCriticalSection(&m_lock);
+    m_skip += ms;                           // each press counts
+    LeaveCriticalSection(&m_lock);
+    return true;
 }
 
 DWORD WINAPI MediaPlayer::ThreadProc(LPVOID param)
@@ -224,7 +238,7 @@ void MediaPlayer::Fail(const string &why)
 void MediaPlayer::Command()
 {
     bool start, pause, wind;
-    long ms, rate;
+    long ms, rate, skip;
     int direction;
 
     EnterCriticalSection(&m_lock);
@@ -234,6 +248,8 @@ void MediaPlayer::Command()
     direction = m_windDirection;
     ms = m_startMs;
     rate = m_startRate;
+    skip = m_skip;
+    m_skip = 0;
     m_wantStart = m_wantPause = m_wantWind = false;
     LeaveCriticalSection(&m_lock);
     if (m_state == STATE_FAILED) return;
@@ -242,6 +258,7 @@ void MediaPlayer::Command()
     if (wind) DoWind(direction);
     else if (pause && m_state == STATE_PLAYING) DoPause();
     else if (pause && m_state == STATE_SCANNING) m_state = STATE_PAUSED;
+    if (skip != 0) DoSkip(skip);
 }
 
 void MediaPlayer::DoPause()
@@ -306,6 +323,31 @@ void MediaPlayer::DoWind(int direction)
         while (i < COUNT - 1 && RATES[i] <= (m_rate > 0 ? m_rate : -m_rate)) i++;
     m_winding = true;
     DoScan(m_position, direction > 0 ? RATES[i] : -RATES[i]);
+}
+
+void MediaPlayer::DoSkip(long ms)
+{
+    long to = (long)m_position + ms;
+
+    if (m_state != STATE_PLAYING && m_state != STATE_PAUSED && !(m_state == STATE_SCANNING && m_winding)) return;
+    Log("skip from %lu ms to %ld ms", (unsigned long)m_position, to);
+    m_winding = false;
+    if (to < 0) to = 0;
+    if (m_duration != 0 && (unsigned long)to >= m_duration) {
+        if (m_state == STATE_PAUSED) return;
+        m_session.SetStreaming(false);
+        m_sink->Reset();
+        m_session.Pause();
+        m_position = m_duration;
+        m_state = STATE_ENDED;
+        m_host->OnPlayerEvent(PLAYER_ENDED);
+        return;
+    }
+    m_position = to;
+    if (m_state == STATE_PAUSED) return;    // Start asks for it
+    m_state = STATE_SCANNING;               // for DoStart: another place, however near
+    DoStart(to, 1000);
+    m_bufferedSent = true;
 }
 
 // Fast forward and rewind: PCM comes only at normal speed. So the PC pauses, and the

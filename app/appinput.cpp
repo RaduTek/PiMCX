@@ -18,6 +18,10 @@
 #define PRESS_RETRY_MS      20
 #define PRESS_GIVE_UP_MS    1000            // a later answer would only surprise
 #define WIND_SHOW_MS        2500            // Media Center hides the position after some seconds
+#define WIND_BACK_MS        500
+#define SKIP_SHOW_MS        300             // then the player is there
+#define SKIP_BACK_MS        10000
+#define SKIP_FORWARD_MS     30000
 #define KEYS_MS             20
 #define EXIT_MS             10000           // then the exit keys end the process
 
@@ -47,6 +51,7 @@ typedef struct {
     const RemoteButton *button;
     DWORD tick;
     int tries;
+    BOOL fQuiet;                            // not by the user
 } PRESS;
 
 static std::vector<PRESS> s_presses;        // in this order
@@ -69,19 +74,20 @@ void InputSendPresses(void)
         }
         if (FAILED(hr)) Log("ERROR remote: %s: SendKeys hr=0x%08lX after %d tries", p.button->name, hr, p.tries);
         else if (p.tries > 1) Log("remote: %s, after %d tries in %lu ms", p.button->name, p.tries, waited);
-        else Log("remote: %s", p.button->name);
+        else if (!p.fQuiet) Log("remote: %s", p.button->name);
         s_presses.erase(s_presses.begin());
     }
     KillTimer(g_hMain, TIMER_PRESS);
 }
 
-static void QueuePress(const RemoteButton *button)
+static void QueuePress(const RemoteButton *button, BOOL fQuiet)
 {
     PRESS p;
 
     p.button = button;
     p.tick = GetTickCount();
     p.tries = 0;
+    p.fQuiet = fQuiet;
     s_presses.push_back(p);
     if (s_presses.size() == 1) InputSendPresses();       // otherwise the timer is running
 }
@@ -90,34 +96,62 @@ static void QueuePress(const RemoteButton *button)
 // before it gets to us (docs/protocol.md). There the player winds alone and Media
 // Center only sees the position. Play then goes on from there. Media Center gets Fast
 // forward and Rewind all the same: it shows the position then, but only for a while.
+//
+// It goes on counting when the position moves back, until it gets one of these buttons:
+// so it gets Rewind again and again, and once more when that is over. But not in a pause,
+// which Rewind would end; after that it has the right position anyway. So where Rewind
+// would make it wind, it gets a pause that the player ignores.
 static const RemoteButton *s_windButton;
 
 static BOOL WindMedia(const RemoteButton *button)
 {
     int direction;
+    BOOL fBack = s_windButton != NULL && s_windButton->command == 0x15;
 
     switch (button->command) {
     case 0x14: direction = 1; break;        // Fast forward
     case 0x15: direction = -1; break;       // Rewind
     case 0x16:                              // Play
     case 0x6E: direction = 0; break;        // Play/Pause
+    case 0x18:                              // Pause
+    case 0x19:                              // Stop
+        KillTimer(g_hMain, TIMER_WIND);
+        return FALSE;
     default: return FALSE;
+    }
+    if (g_settings.skip && direction != 0) {
+        if (!PlaybackSkip(direction > 0 ? SKIP_FORWARD_MS : -SKIP_BACK_MS)) return FALSE;
+        Log("remote: %s, skips", button->name);
+        s_windButton = button;
+        SetTimer(g_hMain, TIMER_WIND, SKIP_SHOW_MS, NULL);
+        return TRUE;
     }
     if (!PlaybackWind(direction)) return FALSE;
     Log("remote: %s, for the player", button->name);
-    KillTimer(g_hMain, TIMER_WIND);
-    if (direction != 0) {
-        s_windButton = button;
-        QueuePress(button);
-        if (PlaybackIsFile()) SetTimer(g_hMain, TIMER_WIND, WIND_SHOW_MS, NULL);
+    if (direction == 0) {
+        if (fBack) SetTimer(g_hMain, TIMER_WIND, SKIP_SHOW_MS, NULL);
+        else KillTimer(g_hMain, TIMER_WIND);
+        return TRUE;
     }
+    s_windButton = button;
+    QueuePress(button, FALSE);
+    if (direction < 0) SetTimer(g_hMain, TIMER_WIND, WIND_BACK_MS, NULL);
+    else if (PlaybackIsFile()) SetTimer(g_hMain, TIMER_WIND, WIND_SHOW_MS, NULL);
+    else KillTimer(g_hMain, TIMER_WIND);
     return TRUE;
 }
 
 void InputWindTimer(void)
 {
-    if (SessionIsConnected() && PlaybackWindingVideo()) QueuePress(s_windButton);
-    else KillTimer(g_hMain, TIMER_WIND);
+    BOOL fWinding = PlaybackWinding(), fBack = s_windButton->command == 0x15;
+
+    if (!fWinding) KillTimer(g_hMain, TIMER_WIND);
+    if (!SessionIsConnected() || !PlaybackPlaying() || !s_presses.empty()) return;
+    if (!fWinding && PlaybackHasSpeeds()) {
+        PlaybackIgnorePause();
+        QueuePress(RemoteFindCommand(0x18), TRUE);
+        QueuePress(RemoteFindCommand(0x16), TRUE);
+    } else if (fWinding ? fBack || PlaybackWindingVideo() : fBack || g_settings.skip) QueuePress(s_windButton, TRUE);
 }
 
 static volatile BOOL s_fTest;
@@ -154,7 +188,7 @@ void InputRemote(WPARAM what, LPARAM value)
     switch (what) {
     case REMOTE_BUTTON:
         if (s_fTest) Tested((const RemoteButton *)value);
-        else if (Exclusive() && !PowerButton((const RemoteButton *)value) && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
+        else if (Exclusive() && !PowerButton((const RemoteButton *)value) && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value, FALSE);
         break;
     case REMOTE_UNKNOWN:
         Log("remote: button 0x%02lX is not known", (DWORD)value);

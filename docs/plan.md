@@ -94,7 +94,8 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
 - **Fast forward and Rewind for everything else** is ours alone (`Wind`): 8, 16 and 32 times the speed. No extender can do it with Media
   Center's knowledge; a Linksys DMA2200 ignores the buttons. For video over RTSP the feed asks the PC for one place after the other and
   shows a key frame of each (`MediaFeed::Wind`); video over HTTP and music have only the position. Media Center gets the buttons,
-  too, so that it shows the position, again every 2.5 s while a video winds. Works on the device. Not measured: how many
+  too, so that it shows the position, again every 2.5 s while a video winds forward and every 0.5 s back (`docs/protocol.md`,
+  its clock does not follow a position that moves back). Works on the device. Not measured: how many
   stills come in a second.
 - VideoCore's decoder keeps two pictures back: when winding, the first came with the third key frame, 1.3 s late. So each key frame is
   now given to it three times. Does every decoder take that?

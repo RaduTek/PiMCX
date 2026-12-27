@@ -39,7 +39,8 @@ that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can sh
   pages (`core/netpages`), but no driver yet.
 - **sound**: `Destination` of CEonPi's `VcAudio` driver, used from the next sound on; sounds of Media Center's menus.
 - **picture**: size of Media Center's menus (`Width` and `Height`; on a Pi 3 a frame of the Start menu takes 11-17 ms to draw at 1080p,
-  4-6 ms at 720p, 2-3 ms at 480p), OpenGL ES or software. **remote**: shows the name of each button. **power**: restart, power off, and exit if there is
+  4-6 ms at 720p, 2-3 ms at 480p), OpenGL ES or software. **remote**: shows the name of each button; whether Rewind
+  and Fast forward keep going or skip 10 s back and 30 s forward (`SkipKeys` in `settings.ini`). **power**: restart, power off, and exit if there is
   a desktop.
 
 | Option | |
@@ -60,6 +61,9 @@ The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs
 
 **Power** on the remote (or the sleep key of a keyboard) during a session shows a notice at the top left; pressed again while that
 is there (4 s), it ends the session and shows the start screen. The PC does not get the button.
+
+**Rewind and Fast forward** are the player's own where Media Center cannot wind (music, most videos). As skips they are always the player's
+own. In a pause a skip shows no new picture or time until Play. A video over RTSP (`.wmv`) needs 2 to 4 s to go on after a skip.
 
 A second copy only brings the first to the front (exit code 3). With `-again` it waits for the end of the first.
 
@@ -130,6 +134,7 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 | `media: enough for ...` | More than a minute is in store: the PC pauses |
 | `remote: ..., for the player` | Fast forward, Rewind, or Play after them: Media Center does not get the button |
 | `qos: ...` | Windows wants to measure the network before a medium starts; the first three times. The summary has the number |
+| `remote: ..., skips` | Fast forward or Rewind as skips; `media: skip from ...` has the places |
 | `media: scanning from ...` | Fast forward or rewind, with its speed |
 | `media: playing: ...` | Every 10 s: position, sound waiting, speed of the PC's data (100 % is right), lost packets, interruptions |
 | `event ... answered: 0x00000000` | The PC has accepted our word that the sound has started or ended |
