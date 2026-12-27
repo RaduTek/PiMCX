@@ -1,6 +1,7 @@
 ; Pairing writes pimcx.ini with Host, User, Password and Port. To fill it in by
 ; hand, copy this file to pimcx.ini next to pimcx.exe on the device.
-; Never commit the filled-in file.
+; Never commit the filled-in file. The setup screens write AutoConnect, Sounds and
+; OpenGL to settings.ini, which wins over this file.
 Host=
 User=
 Password=
@@ -17,6 +18,8 @@ Record=0
 OpenGL=1
 ; threads that draw in software; leave out for one per processor
 ;Threads=1
+; 0 = wait on the start page instead of connecting when the program starts
+AutoConnect=1
 ; 0 = do not show the user interface
 Display=1
 ; 0 = no sounds of the user interface

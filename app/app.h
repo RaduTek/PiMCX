@@ -11,7 +11,7 @@
 // playback.cpp    music and video
 // appinput.cpp    remote, keyboard, focus
 // replay.cpp      a recording instead of a PC
-// setuptest.cpp   example pages of the setup screens
+// setupui.cpp     the setup screens: thread, settings, what they do
 // settings.cpp    pimcx.ini
 // applog.cpp      pimcx.log and the log in the window
 //
@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <string>
 #include "../core/session.h"
+#include "../core/setupflow.h"
 #include "../platform/ce/uiplane.h"
 
 // Messages to the main window
@@ -35,6 +36,8 @@
 #define WM_APP_OPENED       (WM_APP + 6)    // to PlaybackOpened
 #define WM_APP_MEDIA        (WM_APP + 7)    // to PlaybackEvent
 #define WM_APP_PAIR         (WM_APP + 8)    // from the pairing thread: PAIR_..., value
+#define WM_APP_NETWORK      (WM_APP + 11)   // other IP settings; wParam: error, or 0
+#define WM_APP_SETUP        (WM_APP + 10)   // wParam: SetupAction
 #define WM_APP_REPLAY       (WM_APP + 9)    // from the replay: size and address of data; 0 at the end
 
 #define TIMER_ALIVE         1
@@ -50,6 +53,7 @@ void ShowBlack(void);
 // Whether keyboard and remote are Media Center's alone: while the user interface
 // is shown. Scroll Lock hides it and gives them back to CE. From any thread.
 BOOL Exclusive(void);
+void Reveal(void);                              // Media Center is ready: its picture instead of the setup screens
 
 //--- applog.cpp
 void LogOpen(void);
@@ -70,34 +74,46 @@ struct Settings
     int compress;                               // of the RDP connection; -1: as the control wants
     BOOL wrap, record, display, sounds, files;
     BOOL opengl;                                // FALSE: draws in software
+    BOOL connect;                               // to the known PC when the program starts
     BOOL compare;                               // -compare: draws both ways and compares
     char caps[256];                             // "" = SESSION_DEFAULT_CAPS
 };
 extern Settings g_settings;
 void ExePath(const WCHAR *name, WCHAR *path);   // of a file next to the program, MAX_PATH characters
 BOOL ReadSettings(void);                        // FALSE: nothing to connect with
+BOOL WriteChoices(void);                        // settings.ini, what the setup screens can change
 
 //--- pairthread.cpp
-#define PAIR_STATUS         1                   // lParam: std::string *, to show; can hold the setup key
+#define PAIR_KEY            1                   // lParam: std::string *, the setup key; empty: paired
 #define PAIR_CREDENTIALS    2                   // pimcx.ini has been written
+#define PAIR_NO_IDENTITY    3
+#define PAIR_NO_NETWORK     4
 BOOL PairStart(BOOL fPairAgain);
 void PairStop(void);
+void PairNetwork(void);                         // the network was away: opens its ports again
+void PairForget(void);                          // the PC and its credentials; between PairStop and PairStart
 
 //--- replay.cpp
 BOOL ReplayStart(const WCHAR *path);
 void ReplayStop(void);
 
-//--- setuptest.cpp
-BOOL SetupTestStart(HWND hWindow);              // which covers the screen
-void SetupTestKey(WPARAM key);                  // WM_KEYDOWN
-void SetupTestChar(WPARAM c);                   // WM_CHAR
-void SetupTestStop(void);                       // before the window goes
+//--- setupui.cpp
+BOOL SetupStart(HWND hWindow);                  // which covers the screen; nothing is shown yet
+void SetupStop(void);                           // before the window goes
+void SetupShow(BOOL fShow);                     // FALSE: returns when the window is free
+BOOL SetupShown(void);                          // from any thread
+void SetupTell(SetupEvent event, const std::string &text, int code);    // from any thread
+void SetupSetPc(const std::string &address);    // "": none is known
+void SetupKey(WPARAM key);                      // WM_KEYDOWN
+void SetupChar(WPARAM c);                       // WM_CHAR
 
 //--- rdpcontrol.cpp
 BOOL RdpCreate(HWND hView);                     // the control, as large as the window
 void RdpDestroy(void);
 BOOL RdpConnect(void);                          // clears the password in g_settings
 void RdpDisconnect(void);
+BOOL RdpLoggedOn(void);                         // the PC has accepted the credentials
+LONG RdpEndReason(void);                        // of the last connection
 BOOL RdpActive(void);                           // from RdpConnect until the control has disconnected
 void RdpLayout(void);                           // the window has another size
 HRESULT RdpSend(const char *channel, const std::string &data);
@@ -118,6 +134,9 @@ void SessionHello(void);                        // TIMER_HELLO
 void SessionLogState(void);                     // every some seconds
 void SessionLogSummary(void);
 void SessionStop(void);
+BOOL SessionHidden(void);                       // its picture is not shown yet, see Reveal. From any thread
+void SessionReveal(void);
+unsigned long SessionEndReason(void);           // of ShellDisconnect; 0: there was none
 void SessionMediaOpened(bool ok);
 void SessionMediaEvent(MediaEventKind kind);
 size_t SessionRecordWaiting(void);              // bytes of the recording not written yet
@@ -146,6 +165,8 @@ void InputStop(void);
 void InputStartRemote(void);                    // keyboard hook and infrared receiver
 void InputStopRemote(void);
 void InputRemote(WPARAM what, LPARAM value);
+void InputTest(BOOL fTest);                     // buttons only go to SetupTell
+BOOL InputTestKey(WPARAM key);                  // WM_KEYDOWN; whether there is a test
 void InputSendPresses(void);                    // TIMER_PRESS
 void InputWindTimer(void);                      // TIMER_WIND
 void InputCheckFocus(HWND hView);               // the window of the RDP control

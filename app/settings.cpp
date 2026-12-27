@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, "" };
+Settings g_settings = { L"", L"", L"", L"", 3390, 1280, 720, -1, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, "" };
 
 void ExePath(const WCHAR *name, WCHAR *path)
 {
@@ -53,23 +53,21 @@ static void Setting(const char *name, const char *value)
     else if (_stricmp(name, "Sounds") == 0) g_settings.sounds = atoi(value) != 0;
     else if (_stricmp(name, "Files") == 0) g_settings.files = atoi(value) != 0;
     else if (_stricmp(name, "OpenGL") == 0) g_settings.opengl = atoi(value) != 0;
+    else if (_stricmp(name, "AutoConnect") == 0) g_settings.connect = atoi(value) != 0;
     else if (_stricmp(name, "Display") == 0) g_settings.display = atoi(value) != 0;
-    else Log("pimcx.ini: unknown setting \"%.32s\" ignored", name);
+    else Log("settings: unknown setting \"%.32s\" ignored", name);
 }
 
-BOOL ReadSettings(void)
+static BOOL ReadFileSettings(const WCHAR *name)
 {
     WCHAR path[MAX_PATH];
     char buf[4096], *line, *next, *eq;
     HANDLE h;
     DWORD cb = 0;
 
-    ExePath(L"pimcx.ini", path);
+    ExePath(name, path);
     h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        Log("no pimcx.ini (error %lu): waiting for the PC's credentials", GetLastError());
-        return FALSE;
-    }
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
     ReadFile(h, buf, sizeof(buf) - 1, &cb, NULL);
     CloseHandle(h);
     buf[cb] = 0;
@@ -87,7 +85,20 @@ BOOL ReadSettings(void)
         Setting(line, eq + 1);
     }
     memset(buf, 0, sizeof(buf));
+    return TRUE;
+}
 
+BOOL ReadSettings(void)
+{
+    BOOL fFound;
+
+    g_settings.host[0] = g_settings.user[0] = g_settings.password[0] = 0;
+    fFound = ReadFileSettings(L"pimcx.ini");
+    ReadFileSettings(L"settings.ini");
+    if (!fFound) {
+        Log("no pimcx.ini: waiting for the PC's credentials");
+        return FALSE;
+    }
     if (g_settings.host[0] == 0 || g_settings.user[0] == 0 || g_settings.password[0] == 0) {
         Log("ERROR pimcx.ini needs Host, User and Password");
         return FALSE;
@@ -97,4 +108,23 @@ BOOL ReadSettings(void)
     if (g_settings.caps[0] == 0) strcpy(g_settings.caps, SESSION_DEFAULT_CAPS);
     Log("capabilities: %s", g_settings.caps);
     return TRUE;
+}
+
+// A file of its own: the pairing thread writes pimcx.ini at any time
+BOOL WriteChoices(void)
+{
+    WCHAR path[MAX_PATH];
+    char text[128];
+    HANDLE h;
+    DWORD done = 0;
+    BOOL ok;
+
+    ExePath(L"settings.ini", path);
+    h = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    sprintf(text, "AutoConnect=%d\r\nSounds=%d\r\nOpenGL=%d\r\n", g_settings.connect != 0, g_settings.sounds != 0, g_settings.opengl != 0);
+    ok = WriteFile(h, text, (DWORD)strlen(text), &done, NULL) && done == strlen(text);
+    FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok;
 }

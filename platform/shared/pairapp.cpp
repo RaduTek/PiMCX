@@ -118,6 +118,17 @@ bool PairApp::Open(const string &folder, bool fPair)
     return true;
 }
 
+bool PairApp::Forget(const string &folder)
+{
+    string old;
+
+    WCHAR path[MAX_PATH];
+
+    if (MultiByteToWideChar(CP_ACP, 0, (folder + "\\host.ini").c_str(), -1, path, MAX_PATH) == 0) return false;
+    if (!DeleteFileW(path) && ReadFileText(folder + "\\host.ini", &old)) return false;
+    return !ReadFileText(folder + "\\pimcx.ini", &old) || WriteFileText(folder + "\\pimcx.ini", OtherSettings(old));
+}
+
 bool PairApp::Start(const string &localAddress, int port, string *error)
 {
     return m_server.Start(&m_pairing, localAddress, port, error);

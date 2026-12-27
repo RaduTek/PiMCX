@@ -120,11 +120,32 @@ void InputWindTimer(void)
     else KillTimer(g_hMain, TIMER_WIND);
 }
 
+static volatile BOOL s_fTest;
+
+void InputTest(BOOL fTest) { s_fTest = fTest; }
+
+static void Tested(const RemoteButton *button) { SetupTell(EVENT_BUTTON, button->name, button->driverKey == VK_BACK); }
+
+BOOL InputTestKey(WPARAM key)
+{
+    static const struct { int key; const char *name; } KEYS[] = {
+        { VK_UP, "Up, keyboard" }, { VK_DOWN, "Down, keyboard" }, { VK_LEFT, "Left, keyboard" }, { VK_RIGHT, "Right, keyboard" },
+        { VK_RETURN, "Enter, keyboard" }, { VK_BACK, "Backspace, keyboard" }
+    };
+    int i;
+
+    if (!s_fTest) return FALSE;
+    for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++)
+        if ((int)key == KEYS[i].key) SetupTell(EVENT_BUTTON, KEYS[i].name, key == VK_BACK);
+    return TRUE;
+}
+
 void InputRemote(WPARAM what, LPARAM value)
 {
     switch (what) {
     case REMOTE_BUTTON:
-        if (SessionIsConnected() && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
+        if (s_fTest) Tested((const RemoteButton *)value);
+        else if (Exclusive() && !WindMedia((const RemoteButton *)value)) QueuePress((const RemoteButton *)value);
         break;
     case REMOTE_UNKNOWN:
         Log("remote: button 0x%02lX is not known", (DWORD)value);
@@ -189,6 +210,20 @@ static const char *Describe(HWND h, char *text)
 
 static HWND s_hControlFocus;        // the control's input window
 
+// It may not have had the focus yet: the setup screens have it until the session is shown
+static HWND FindInput(HWND hParent)
+{
+    WCHAR name[40];
+    HWND h, hFound;
+
+    for (h = hParent != NULL ? GetWindow(hParent, GW_CHILD) : NULL; h != NULL; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (GetClassName(h, name, 40) != 0 && wcscmp(name, L"IHWindowClass") == 0) return h;
+        hFound = FindInput(h);
+        if (hFound != NULL) return hFound;
+    }
+    return NULL;
+}
+
 // The keyboard belongs to the RDP control. When this or another window gets it
 // instead, give it back.
 void InputCheckFocus(HWND hView)
@@ -199,6 +234,11 @@ void InputCheckFocus(HWND hView)
     WCHAR name[40];
     char a[80], b[80];
 
+    if (SetupShown()) {
+        if (front != g_hMain) SetForegroundWindow(g_hMain);
+        if (GetFocus() != g_hMain) SetFocus(g_hMain);       // the RDP control takes it when it connects
+        return;
+    }
     if (!s_fKnown || focus != s_hLastFocus || front != s_hLastFront) {
         Log("focus: %s; foreground: %s; main window %p", Describe(focus, a), Describe(front, b), g_hMain);
         s_fKnown = TRUE;
@@ -210,7 +250,9 @@ void InputCheckFocus(HWND hView)
             s_hControlFocus = focus;
         if (front == g_hMain) return;
     }
-    if (!SessionIsConnected() || s_hControlFocus == NULL || !IsWindow(s_hControlFocus)) return;
+    if (!SessionIsConnected()) return;
+    if (s_hControlFocus == NULL || !IsWindow(s_hControlFocus)) s_hControlFocus = FindInput(hView);
+    if (s_hControlFocus == NULL) return;
     if (front != g_hMain) {
         if (!Exclusive()) return;
         Log("focus: taking the foreground back");
@@ -238,7 +280,7 @@ static DWORD WINAPI KeysThread(LPVOID)
         fNow = Pressed(VK_SCROLL);
         if (fNow && !fScroll) g_plane.Show(!g_plane.Visible());
         fScroll = fNow;
-        s_remote.Capture(Exclusive() ? s_hControlFocus : NULL);
+        s_remote.Capture(Exclusive() ? s_hControlFocus : s_fTest ? g_hMain : NULL);
         fNow = FALSE;
         for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++) if (Pressed(KEYS[i])) fNow = TRUE;
         if (fNow && !fKey && s_keyTick == 0) InterlockedExchange((LONG *)&s_keyTick, (LONG)(GetTickCount() | 1));

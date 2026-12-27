@@ -23,6 +23,8 @@ static IOleObject *s_pOle;
 static IOleInPlaceObject *s_pInPlace;
 static IConnectionPoint *s_pPoint;
 static DWORD s_cookie;
+static LONG s_reason;
+static BOOL s_fLoggedOn;
 
 static void ChannelData(BSTR name, BSTR data)
 {
@@ -43,7 +45,6 @@ static const char *EventName(DISPID id)
     switch (id) {
     case 1:  return "OnConnecting";
     case 2:  return "OnConnected";
-    case 3:  return "OnLoginComplete";
     case 5:  return "OnEnterFullScreenMode";
     case 6:  return "OnLeaveFullScreenMode";
     case 8:  return "OnRequestGoFullScreen";
@@ -83,6 +84,7 @@ static void Disconnected(LONG reason)
     Log("*** OnDisconnected: reason=%ld (0x%lX) extended=%d, session lasted %lu s", reason, reason,
         (int)ext, SessionSeconds());
     s_fActive = FALSE;
+    s_reason = reason;
     SessionDisconnected();
     PostMessage(g_hMain, WM_APP_ENDED, 0, 0);
 }
@@ -113,6 +115,10 @@ public:
         case 2:
             Log("*** OnConnected");
             SessionConnected();
+            break;
+        case 3:
+            Log("OnLoginComplete");
+            s_fLoggedOn = TRUE;
             break;
         case 4:
             Disconnected(ArgLong(p, 0));
@@ -429,6 +435,8 @@ BOOL RdpConnect(void)
     if (!LogHr("CreateVirtualChannels", hr)) return FALSE;
     Log("channels registered: %ls", channels);
 
+    s_reason = 0;
+    s_fLoggedOn = FALSE;
     s_fActive = TRUE;
     if (!LogHr("Connect", s_pClient->Connect())) {
         s_fActive = FALSE;
@@ -439,6 +447,8 @@ BOOL RdpConnect(void)
 
 
 void RdpDisconnect(void) { if (s_pClient != NULL) s_pClient->Disconnect(); }
+BOOL RdpLoggedOn(void) { return s_fLoggedOn; }
+LONG RdpEndReason(void) { return s_reason; }
 BOOL RdpActive(void) { return s_fActive && s_pClient != NULL; }
 
 void RdpLayout(void)

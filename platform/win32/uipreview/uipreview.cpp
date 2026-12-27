@@ -10,11 +10,10 @@
 #define _CRT_SECURE_NO_DEPRECATE
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../shared/gditext.h"
-#include "../../shared/uiexample.h"
-
-static const char *const NAMES[EXAMPLES] = { "1-welcome", "2-network", "3-key", "4-done", "5-failed", "6-settings", "7-forget" };
+#include "example.h"
 
 static std::vector<unsigned int> s_pixels(UI_WIDTH * UI_HEIGHT);
 
@@ -68,104 +67,72 @@ static bool SavePicture(Ui *ui, const char *folder, const char *name)
 }
 
 // Time passes, then a picture of what is there; name NULL: none
-static bool After(UiExample *example, unsigned long *now, int ms, const char *folder, const char *name)
+static bool After(SetupFlow *flow, ExampleDevice *device, unsigned long *now, int ms, const char *folder, const char *name)
 {
     int i;
 
-    for (i = 0; i < ms; i += 50) example->Tick(*now += 50);
-    return name == NULL || SavePicture(&example->ui, folder, name);
+    for (i = 0; i < ms; i += 50) {
+        device->Tick(flow, *now += 50);
+        flow->Tick(*now);
+    }
+    return name == NULL || SavePicture(&flow->ui, folder, name);
 }
 
-static void Keys(UiExample *example, UiKey key, int times)
-{
-    while (times-- > 0) example->Key(key);
-}
+static void Text(SetupFlow *flow, const char *text) { while (*text != 0) flow->Char(*text++); }
 
-static void Text(UiExample *example, const char *text) { while (*text != 0) example->Char(*text++); }
-
+// Keys: u d l r e b; numbers: wait that many times 100 ms; [name] a picture. After (: text up to )
 static int Save(const char *folder)
 {
+    static const char *const WALK[] = {
+        "9[s1-welcome]e5[s2-network]20[s3-key]", "K9[s4-paired]", "C9[c1-connecting]30[c2-no-answer]e30[c3-preparing]",
+        "L9[c4-lost]", "le9[t1-extender]ddde9[d1-forget]b9", "uuuuu1[x-to-the-tabs]9[t1-extender-focus]r1[x-tab-moves]9d9[t2-network]",
+        "e9[n1-ip-automatic]ded9[n2-ip-manual](192.168.1)9[n3-ip-typing]dddddre9[n4-ip-problem]9e9b9",
+        "9[n5-back]r9[t3-sound]e1[x-light-0]1[x-light-1]1[x-light-2]9r9[t4-picture]r9[t5-remote]e9[r1-remote]", "B9[r2-remote-button]",
+        "T9r9[t6-about]r9[t7-power]de9[d2-power-off]b9b9[h1-home]",
+        "le9uuuuu9r9d9de9[w1-searching]30[w2-networks]e9(wrongpassword)9[w3-password]ddddddre9[w4-connecting]40[w5-wrong]"
+    };
     GdiText text;
-    UiExample example(&text);
+    ExampleDevice device;
+    SetupFlow flow(&text, &device);
     unsigned long now = 1000;
-    char name[32];
-    int i, k;
+    size_t i;
     bool ok = true;
 
     CreateDirectoryA(folder, NULL);
-    for (i = 0; i < EXAMPLES; i++) {
-        example.Tick(now);
-        if (i == EXAMPLE_FORGET) example.ui.ShowDialog(example.Page(i));
-        else example.Go(i, 1);
-        if (i == EXAMPLE_KEY) ok = After(&example, &now, 100, folder, "x-page-moves") && ok;
-        ok = After(&example, &now, 1000, folder, NAMES[i]) && ok;
-        if (i == EXAMPLE_FAILED) {
-            Keys(&example, UI_KEY_ENTER, 1);
-            for (k = 0; k < 3; k++) {
-                _snprintf(name, sizeof(name), "x-light-radio-%d", k);
-                ok = After(&example, &now, 50, folder, name) && ok;
+    flow.Tick(now);
+    device.Do(DO_PAIR);
+    flow.Event(EVENT_START, "", 0);
+    for (i = 0; i < sizeof(WALK) / sizeof(WALK[0]); i++) {
+        const char *p = WALK[i], *end;
+        for (; *p != 0; p++) {
+            switch (*p) {
+            case 'u': flow.Key(UI_KEY_UP); break;
+            case 'd': flow.Key(UI_KEY_DOWN); break;
+            case 'l': flow.Key(UI_KEY_LEFT); break;
+            case 'r': flow.Key(UI_KEY_RIGHT); break;
+            case 'e': flow.Key(UI_KEY_ENTER); break;
+            case 'b': flow.Key(UI_KEY_BACK); break;
+            case 'K': flow.Event(EVENT_KEY, "", 0); break;
+            case 'C': device.pc = "192.168.1.20"; flow.Event(EVENT_CREDENTIALS, "", 0); break;
+            case 'L': flow.Event(EVENT_ENDED, "", END_LOST); break;
+            case 'B': flow.Event(EVENT_BUTTON, "Guide", 0); break;
+            case 'T': flow.Event(EVENT_BUTTON, "Back", 1); flow.Event(EVENT_BUTTON, "Back", 1); break;
+            case '(':
+                end = strchr(p, ')');
+                Text(&flow, std::string(p + 1, end).c_str());
+                p = end;
+                break;
+            case '[':
+                end = strchr(p, ']');
+                ok = SavePicture(&flow.ui, folder, std::string(p + 1, end).c_str()) && ok;
+                p = end;
+                break;
+            default:
+                After(&flow, &device, &now, strtol(p, (char **)&end, 10) * 100, folder, NULL);
+                p = end - 1;
+                break;
             }
         }
-        if (i != EXAMPLE_TABS) continue;
-        Keys(&example, UI_KEY_UP, 1);
-        ok = After(&example, &now, 50, folder, "x-to-the-tabs") && ok;
-        ok = After(&example, &now, 1000, folder, "6a-tabs-focused") && ok;
-        Keys(&example, UI_KEY_RIGHT, 1);
-        ok = After(&example, &now, 50, folder, "x-tab-moves") && ok;
-        After(&example, &now, 1000, folder, NULL);
-        // IP settings
-        Keys(&example, UI_KEY_DOWN, 1);
-        ok = After(&example, &now, 1000, folder, "6b-tabs-network") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "n1-ip-automatic") && ok;
-        Keys(&example, UI_KEY_DOWN, 1);
-        Keys(&example, UI_KEY_ENTER, 1);
-        Keys(&example, UI_KEY_DOWN, 1);
-        ok = After(&example, &now, 1000, folder, "n2-ip-manual") && ok;
-        Text(&example, "192.168.1");
-        ok = After(&example, &now, 1000, folder, "n3-ip-typing") && ok;
-        Keys(&example, UI_KEY_DOWN, 5);
-        Keys(&example, UI_KEY_RIGHT, 1);
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "n4-ip-problem") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        Keys(&example, UI_KEY_BACK, 1);
-        After(&example, &now, 1000, folder, NULL);
-        // Wi-Fi
-        Keys(&example, UI_KEY_DOWN, 1);
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "w1-searching") && ok;
-        ok = After(&example, &now, 3000, folder, "w2-networks") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        After(&example, &now, 1000, folder, NULL);
-        Keys(&example, UI_KEY_DOWN, 2);
-        Keys(&example, UI_KEY_RIGHT, 3);
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "w3-password") && ok;
-        Text(&example, "wrongpassword");
-        example.Char(27);
-        Keys(&example, UI_KEY_UP, 1);
-        Text(&example, "wrongpassword");
-        ok = After(&example, &now, 1000, folder, "w4-password-typed") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "w5-connecting") && ok;
-        ok = After(&example, &now, 2000, folder, "w6-wrong") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        Text(&example, "s");
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 5000, folder, "w7-connected") && ok;
-        Keys(&example, UI_KEY_ENTER, 1);
-        ok = After(&example, &now, 1000, folder, "w8-tab-connected") && ok;
-        // Light
-        Keys(&example, UI_KEY_RIGHT, 1);
-        Keys(&example, UI_KEY_ENTER, 1);
-        for (k = 0; k < 6; k++) {
-            _snprintf(name, sizeof(name), "x-light-%d", k);
-            ok = After(&example, &now, 50, folder, name) && ok;
-        }
-        Keys(&example, UI_KEY_RIGHT, 1);
-        Keys(&example, UI_KEY_DOWN, 7);
-        ok = After(&example, &now, 1000, folder, "6c-tabs-scrolled") && ok;
     }
     return ok ? 0 : 1;
 }
@@ -173,7 +140,8 @@ static int Save(const char *folder)
 //------------------------------------------------------------------------------
 // Window
 
-static UiExample *s_example;
+static SetupFlow *s_flow;
+static ExampleDevice *s_device;
 
 static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -184,9 +152,11 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     switch (msg) {
     case WM_TIMER:
-        s_example->Tick(GetTickCount());
-        if (s_example->ui.Layout(UI_WIDTH, UI_HEIGHT)) {
-            Draw(&s_example->ui);
+        s_device->Tick(s_flow, GetTickCount());
+        s_flow->Tick(GetTickCount());
+        if (s_device->exit) DestroyWindow(hWnd);
+        else if (s_flow->ui.Layout(UI_WIDTH, UI_HEIGHT)) {
+            Draw(&s_flow->ui);
             InvalidateRect(hWnd, NULL, FALSE);
         }
         return 0;
@@ -199,16 +169,25 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case VK_RETURN: key = UI_KEY_ENTER; break;
         case VK_BACK: key = UI_KEY_BACK; break;
         case VK_ESCAPE:
-            if (!s_example->Char(27)) DestroyWindow(hWnd);
+            if (!s_flow->Char(27)) DestroyWindow(hWnd);
             return 0;
         default:
             return 0;
         }
-        s_example->Key(key);
+        if (s_device->inSession && key == UI_KEY_ENTER) {
+            s_device->inSession = false;            // Media Center is closed
+            s_flow->Event(EVENT_ENDED, "", END_CLOSED);
+        }
+        else if (s_device->test) s_flow->Event(EVENT_BUTTON, key == UI_KEY_BACK ? "Back" : key == UI_KEY_ENTER ? "OK" : "Arrow", key == UI_KEY_BACK);
+        else s_flow->Key(key);
         return 0;
     case WM_CHAR:
-        if (wParam < 32 || wParam > 126 || s_example->Char((char)wParam)) return 0;
-        if (wParam >= '1' && wParam < '1' + EXAMPLE_FORGET) s_example->Go((int)wParam - '1', 1);
+        if (wParam < 32 || wParam > 126 || s_flow->Char((char)wParam)) return 0;
+        if (wParam == 'p') s_flow->Event(EVENT_KEY, "", 0);         // the PC has accepted the key
+        if (wParam == 'c') {                                        // its credentials
+            s_device->pc = "192.168.1.20";
+            s_flow->Event(EVENT_CREDENTIALS, "", 0);
+        }
         return 0;
     case WM_PAINT:
         BeginPaint(hWnd, &ps);
@@ -228,14 +207,21 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 int main(int argc, char **argv)
 {
     GdiText text;
-    UiExample example(&text);
+    ExampleDevice device;
+    SetupFlow flow(&text, &device);
     WNDCLASSA wc;
     RECT rc = { 0, 0, UI_WIDTH, UI_HEIGHT };
     HWND hWnd;
     MSG msg;
 
     if (argc == 3 && strcmp(argv[1], "-save") == 0) return Save(argv[2]);
-    s_example = &example;
+    s_flow = &flow;
+    s_device = &device;
+    if (argc != 2 || strcmp(argv[1], "-new") != 0) device.pc = "192.168.1.20";
+    device.Tick(&flow, GetTickCount());
+    flow.Tick(GetTickCount());
+    if (device.pc.empty()) device.Do(DO_PAIR);
+    flow.Event(EVENT_START, "", 0);
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = Proc;
     wc.hInstance = GetModuleHandle(NULL);

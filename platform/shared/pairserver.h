@@ -26,6 +26,7 @@ public:
     void Run(int timeoutMs);
     // Says goodbye on the network and closes everything
     void Stop();
+    static std::string DefaultAddress();                 // the own one now; empty: none
     const std::string &Address() const { return m_address; }
 
 private:

@@ -18,11 +18,23 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
 ## Run
 1. Make the identity with `PiMCXSetup.exe` on the Media Center PC (`pcsetup/README.md`). Put `pimcx.exe` in the folder with
    `device.ini`, `device.cer` and `device.key`.
-2. Start it. Without a known PC (`host.ini`) it shows a setup key: type it in Media Center under Settings, Extenders, Add Extender.
-   The PC then sends its credentials, which are kept in `pimcx.ini`, and the session starts. From then on it connects
-   by itself. The PC sends new credentials each time the program starts.
+2. Start it. Without a known PC (`host.ini`) it leads through the setup: type the key that it shows in Media Center under Settings,
+   Extenders, Add Extender. The PC then sends its credentials, which are kept in `pimcx.ini`, and the session starts. From then on
+   it connects by itself. The PC sends new credentials each time the program starts.
 3. Media Center covers the screen. **Ctrl+Alt+Q** ends the session and the program, by force after 10 s. **Scroll Lock** hides
    and shows the picture and gives the keyboard back to Windows CE; the log window is behind it.
+4. When the session ends, or the PC cannot be reached, the setup screens say why. They try again by themselves if the PC did not answer
+   or the connection was lost, but not after Media Center was closed there.
+
+The setup screens (`core/setupflow`, drawn by `setupui.cpp`) are used with the arrows, OK and Back. They stay until Media Center says
+that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can show pages that do not react. In the settings:
+- **extender**: connect, whether to do that at the start, set up another PC (the old one stays until the new one has accepted the key),
+  forget the PC (deletes `host.ini` and the credentials).
+- **network**: IP settings of the wired network, kept in the registry (`Parms/TcpIp` of the adapter) and used at once. Wi-Fi has
+  pages (`core/netpages`), but no driver yet.
+- **sound**: `Destination` of CEonPi's `VcAudio` driver, used from the next sound on; sounds of Media Center's menus.
+- **picture**: OpenGL ES or software. **remote**: shows the name of each button. **power**: restart, power off, and exit if there is
+  a desktop.
 
 | Option | |
 |---|---|
@@ -31,7 +43,6 @@ data (`waveOut` refuses it), and copy with `assign(data, size)` for another thre
 | `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends |
 | `-software` | As `OpenGL=0` in `pimcx.ini`, this time. Options go before `-replay` |
 | `-compare` | Draws once a second in software, too, logs how much the pictures differ, and saves the most different ones as `compare-gl.bmp` and `compare-software.bmp` (pictures of your library: keep them private) |
-| `-setuptest` | Shows example pages of the setup screens (OpenGL ES only), for keyboard and remote; 1-6 go to a page, Esc ends it (where text is entered it clears that) |
 | `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
 
 The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with
@@ -39,9 +50,8 @@ The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs
 
 A second copy only brings the first to the front (exit code 3).
 
-After a session has ended, the program has to be started again to connect.
-
 `pimcx.ini.example` explains the settings; pairing replaces `Host`, `Port`, `User` and `Password` and keeps the others.
+What is chosen in the setup screens is in `settings.ini`, which wins.
 **The folder holds a private key and a password:** delete them from the card after testing.
 
 With `Record=1` or `-record`, `pimcx.splash` is a recording of the scene data (192 MB at most). After the session a bar at the top of the
@@ -53,7 +63,12 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 |---|---|
 | `pair: ...` | Pairing: requests of the PC, `*** PAIRED`, `*** CREDENTIALS received`. Never the setup key |
 | `new credentials, for another attempt` | They came while connecting with the stored ones; used if those fail |
+| `setup screens shown after` | From the start, or the end of a session, to the first picture |
+| `the setup screens are drawn in software` | Without OpenGL ES, a few pictures a second, and why |
+| `network: IP settings in use` | They have been changed in the setup screens; `the network has changed` follows |
 | `*** OnConnected` | The RDP connection works |
+| `ERROR no logon after` | With a wrong password Windows waits at a logon screen. It disconnects after 30 s itself; earlier if there are newer credentials |
+| `*** OnDisconnected: reason=` | 516: the PC cannot be reached. 1: we ended it, 2: the PC did |
 | `*** ShellIsActive` | Media Center's shell has started |
 | `*** first data on splash` | Media Center accepted `RUI` and starts remote rendering |
 | `splash: handshake complete` | It accepted our handshake |

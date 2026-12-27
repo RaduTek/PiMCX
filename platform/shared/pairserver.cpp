@@ -71,7 +71,7 @@ static string RouteAddress(const char *destination)
 // The address towards the router (192.0.2.1 is reserved for documentation, so
 // it takes the default route). The multicast route is only for networks without
 // a router: Windows can choose a disconnected adapter for it.
-static string DefaultAddress()
+string PairServer::DefaultAddress()
 {
     string address = RouteAddress("192.0.2.1");
 

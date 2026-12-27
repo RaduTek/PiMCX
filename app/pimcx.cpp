@@ -7,15 +7,16 @@
 // Pairs with a Media Center PC and shows its session. See README.md; app.h lists the
 // parts of the program.
 //
-// pimcx [-pair | -record | -replay [file] | -setuptest | -quit]
+// pimcx [-pair | -record | -replay [file] | -quit]
 //     -pair   pairs again, although a PC is known
 //     -record as Record=1 in pimcx.ini, this time
 //     -replay shows a recording (default: pimcx.splash) without the PC, logs the frame times and ends
-//     -setuptest shows example pages of the setup screens, for keyboard and remote; Esc ends
 //     -quit   ends the program that is running; the exit code is 0 when it is gone
 //
 #define _CRT_SECURE_NO_DEPRECATE
 #include "app.h"
+#include <pm.h>
+#include <stdio.h>
 #include <string.h>
 
 #define MAIN_CLASS          L"PiMcxApp"
@@ -27,20 +28,25 @@
                                             // needs 5 s to end the process.
 #define QUIT_SAVE_MS        40000           // more, while it only saves a recording
 
+#define LOGON_S             60              // normally 1 s; the first time Windows makes the account ready
+#define LOGON_NEW_S         10              // there are newer credentials
+#define REVEAL_S            180             // Media Center may want something before it says that it is ready
+
 typedef enum {
-    APP_WAITING,                            // for the PC's credentials
+    APP_IDLE,                               // the setup screens do what there is to do
     APP_CONNECTING,                         // until the PC sends something on a channel
     APP_SESSION,
-    APP_REPLAY,
-    APP_SETUPTEST,
-    APP_ENDED
+    APP_REPLAY
 } APPSTATE;
 
 HWND g_hMain;
-static HWND s_hView, s_hList, s_hStatus;
+static HWND s_hView, s_hList;
 static HWND s_hBlack;                       // covers the desktop below the video, see ShowBlack
-static APPSTATE s_state = APP_WAITING;
+static APPSTATE s_state = APP_IDLE;
 static BOOL s_fNewCredentials;              // have come while connecting with older ones
+static BOOL s_fConnectAgain;                // as soon as the old connection has ended
+static BOOL s_fRefused;                     // see CheckLogon
+static BOOL s_fPairing;                     // for a new PC
 static BOOL s_fClosing;
 static BOOL s_fRecord;                      // -record
 static BOOL s_fSoftware;                    // -software
@@ -52,47 +58,30 @@ static int s_exitCode;
 static void Layout(void)
 {
     RECT rc;
-    BOOL fStatus = s_state == APP_WAITING || s_state == APP_ENDED;
     int top;
 
     GetClientRect(g_hMain, &rc);
     // The whole desktop if it leaves room for the log
-    top = fStatus ? STATUS_HEIGHT : min(g_settings.height, rc.bottom * 3 / 4);
-    MoveWindow(fStatus ? s_hStatus : s_hView, 0, 0, rc.right, top, TRUE);
+    top = min(g_settings.height, rc.bottom * 3 / 4);
+    MoveWindow(s_hView, 0, 0, rc.right, top, TRUE);
     MoveWindow(s_hList, 0, top, rc.right, rc.bottom - top, TRUE);
-    ShowWindow(s_hStatus, fStatus ? SW_SHOW : SW_HIDE);
-    ShowWindow(s_hView, fStatus ? SW_HIDE : SW_SHOW);
     RdpLayout();
-}
-
-static void SetState(APPSTATE state)
-{
-    s_state = state;
-    Layout();
-}
-
-static void ShowStatus(const char *text)
-{
-    WCHAR wide[128];
-
-    MultiByteToWideChar(CP_ACP, 0, text, -1, wide, 128);
-    wide[127] = 0;
-    SetWindowText(s_hStatus, wide);
 }
 
 BOOL Exclusive(void)
 {
-    return SessionIsConnected() && g_settings.display && g_plane.Visible();
+    return SessionIsConnected() && g_settings.display && g_plane.Visible() && !SessionHidden() && !SetupShown();
 }
 
-// The desktop would be visible where the user interface is transparent for the
+// The setup screens are drawn on this window. During a session the desktop would be visible where the user interface is transparent for the
 // video and there is no picture yet. The window exists from the start and keeps
 // its place in the Z order: a video window comes later, so it is always above.
 // The renderer hides the video when its window is covered.
 void ShowBlack(void)
 {
     static BOOL s_fShown;
-    BOOL fShow = Exclusive() && g_plane.Running() && g_plane.Error()[0] == 0;
+    BOOL fShow = SetupShown() || (Exclusive() && g_plane.Running() && g_plane.Error()[0] == 0) ||
+        (s_state == APP_SESSION && !SessionIsConnected());      // the setup screens come next
 
     if (s_hBlack == NULL || fShow == s_fShown) return;
     s_fShown = fShow;
@@ -113,17 +102,98 @@ static void PrepareDrawing(void)
 //------------------------------------------------------------------------------
 // State
 
+static void ShowSetup(void)
+{
+    SetupShow(TRUE);
+    ShowBlack();
+    InputCheckFocus(s_hView);
+}
+
+void Reveal(void)
+{
+    if (!SetupShown()) return;
+    SetupShow(FALSE);
+    SessionReveal();
+    ShowBlack();
+    InputCheckFocus(s_hView);
+}
+
+// The PC that is known, if any. The password is read again for the connection.
+static void UpdatePc(void)
+{
+    char host[128];
+
+    host[0] = 0;
+    if (ReadSettings()) WideCharToMultiByte(CP_ACP, 0, g_settings.host, -1, host, sizeof(host), NULL, NULL);
+    memset(g_settings.password, 0, sizeof(g_settings.password));
+    host[sizeof(host) - 1] = 0;
+    SetupSetPc(host);
+}
+
 static void Connect(void)
 {
-    s_fNewCredentials = FALSE;
-    if (!ReadSettings()) return;
+    s_fNewCredentials = s_fConnectAgain = s_fRefused = FALSE;
+    if (RdpActive()) {                      // a cancelled one
+        s_fConnectAgain = TRUE;
+        return;
+    }
+    if (!ReadSettings()) {
+        SetupTell(EVENT_ENDED, "", END_REFUSED);
+        return;
+    }
     PrepareDrawing();
     if (s_fRecord) g_settings.record = TRUE;
     RdpDestroy();                           // of an attempt before
-    SetState(APP_CONNECTING);
-    if (RdpCreate(s_hView) && RdpConnect()) return;
-    ShowStatus("Cannot connect");
-    SetState(APP_WAITING);
+    s_state = APP_CONNECTING;
+    if (RdpCreate(s_hView) && RdpConnect()) {
+        InputCheckFocus(s_hView);
+        return;
+    }
+    s_state = APP_IDLE;
+    SetupTell(EVENT_ENDED, "This device cannot connect. Restart it and try again.", END_OTHER);
+}
+
+static void Pair(BOOL fNew)
+{
+    PairStop();
+    s_fPairing = fNew;
+    if (!PairStart(fNew)) Log("ERROR no thread for pairing (%lu)", GetLastError());
+}
+
+static void Power(DWORD state)
+{
+    DWORD error;
+
+    Log("power: %s", state == POWER_STATE_RESET ? "restart" : "off");
+    RegFlushKey(HKEY_LOCAL_MACHINE);
+    LogWaitWritten(1000);
+    error = SetSystemPowerState(NULL, state, POWER_FORCE);
+    if (error != ERROR_SUCCESS) Log("ERROR SetSystemPowerState: %lu", error);
+}
+
+// What was chosen in the setup screens
+static void Do(SetupAction action)
+{
+    switch (action) {
+    case DO_CONNECT:    Connect(); break;
+    case DO_DISCONNECT:
+        s_fNewCredentials = s_fConnectAgain = FALSE;
+        if (RdpActive()) RdpDisconnect();
+        break;
+    case DO_PAIR:       Pair(TRUE); break;
+    case DO_KEEP_PC:    if (s_fPairing) Pair(FALSE); break;
+    case DO_FORGET:
+        PairStop();
+        PairForget();
+        UpdatePc();
+        Pair(TRUE);
+        break;
+    case DO_TEST_REMOTE:    InputTest(TRUE); break;
+    case DO_END_TEST:       InputTest(FALSE); break;
+    case DO_RESTART:        Power(POWER_STATE_RESET); break;
+    case DO_POWER_OFF:      Power(POWER_STATE_SUSPEND); break;
+    case DO_EXIT:           PostMessage(g_hMain, WM_CLOSE, 0, 0); break;
+    }
 }
 
 static void Replay(const WCHAR *file)
@@ -138,25 +208,9 @@ static void Replay(const WCHAR *file)
         wcsncpy(path, file, MAX_PATH - 1);
         path[MAX_PATH - 1] = 0;
     }
-    SetState(APP_REPLAY);
+    s_state = APP_REPLAY;
     SessionStartReplay();
     if (ReplayStart(path)) return;
-    s_exitCode = 1;
-    PostMessage(g_hMain, WM_CLOSE, 0, 0);
-}
-
-static void SetupTest(void)
-{
-    ReadSettings();
-    memset(g_settings.password, 0, sizeof(g_settings.password));
-    SetState(APP_SETUPTEST);
-    if (s_hBlack != NULL) {
-        ShowWindow(s_hBlack, SW_SHOWNA);
-        UpdateWindow(s_hBlack);
-        SetForegroundWindow(g_hMain);
-        SetFocus(g_hMain);
-        if (SetupTestStart(s_hBlack)) return;
-    }
     s_exitCode = 1;
     PostMessage(g_hMain, WM_CLOSE, 0, 0);
 }
@@ -175,29 +229,92 @@ static void ReplayData(size_t size, const BYTE *data)
 
 static void Credentials(void)
 {
-    if (s_state == APP_WAITING) {
-        Connect();
-    } else if (s_state == APP_CONNECTING && !SessionUsed()) {
+    s_fPairing = FALSE;
+    if (s_state != APP_IDLE) {
+        if (SessionUsed()) return;          // read again before the next connection
         Log("new credentials, for another attempt if this one fails");
         s_fNewCredentials = TRUE;
+        return;
     }
+    UpdatePc();
+    SetupTell(EVENT_CREDENTIALS, "", 0);
+}
+
+// With a wrong password Windows waits at the logon screen, which nobody sees, and disconnects after 30 s
+static void CheckLogon(void)
+{
+    if (s_state != APP_CONNECTING || !SessionIsConnected() || RdpLoggedOn() || SessionUsed() || s_fRefused ||
+        SessionSeconds() < (DWORD)(s_fNewCredentials ? LOGON_NEW_S : LOGON_S)) return;
+    Log("ERROR no logon after %lu s: the PC does not accept the credentials", SessionSeconds());
+    s_fRefused = TRUE;
+    RdpDisconnect();
+}
+
+static void PairEvent(WPARAM what, std::string *text)
+{
+    switch (what) {
+    case PAIR_CREDENTIALS:  Credentials(); break;
+    case PAIR_NO_IDENTITY:  SetupTell(EVENT_NO_IDENTITY, "", 0); break;
+    case PAIR_NO_NETWORK:   SetupTell(EVENT_NO_NETWORK, "", 0); break;
+    case PAIR_KEY:
+        SetupTell(EVENT_KEY, *text, 0);
+        delete text;
+        break;
+    }
+}
+
+// The reasons of OnDisconnected are those of IMsTscAxEvents in Microsoft's documentation; the
+// low byte is the kind of error
+static SetupEnd WhyEnded(BOOL fUsed, std::string *text)
+{
+    LONG reason = RdpEndReason();
+    char number[80];
+
+    if (s_fRefused) return END_REFUSED;
+    if (SessionEndReason() == 15) return END_CLOSED;
+    switch (reason) {
+    case 2055: case 2567: case 2823: case 3079: case 3335: case 3591: case 3847: case 4615:
+        return END_REFUSED;                 // logon: password, account
+    }
+    if (SessionEndReason() != 0) {
+        sprintf(number, "Media Center on the PC has ended the connection (reason %lu).", SessionEndReason());
+        *text = number;
+        return END_OTHER;
+    }
+    if (fUsed) return END_LOST;
+    switch (reason) {
+    case 260: case 264: case 516: case 520: case 772: case 1028: case 1288: case 1796: case 2308:
+        return END_NO_ANSWER;               // name, time, socket
+    case 1: case 2: case 3:                 // the PC has ended it, see CheckLogon
+        if (!RdpLoggedOn()) return END_REFUSED;
+        break;
+    }
+    sprintf(number, "The connection could not be made (reason %ld).", reason);
+    *text = number;
+    return END_OTHER;
 }
 
 static void Ended(void)
 {
     BOOL fUsed = SessionUsed();
+    std::string text;
+    SetupEnd end;
 
     SessionLogSummary();
+    s_state = APP_IDLE;
     if (s_fClosing) {
         DestroyWindow(g_hMain);
-    } else if (fUsed) {
-        ShowStatus("The session has ended");
-        SetState(APP_ENDED);
-    } else {
-        ShowStatus("Waiting for the PC");
-        SetState(APP_WAITING);
-        if (s_fNewCredentials) Connect();
+        return;
     }
+    if (s_fConnectAgain || (!fUsed && s_fNewCredentials)) {
+        UpdatePc();
+        Connect();
+        return;
+    }
+    end = WhyEnded(fUsed, &text);
+    UpdatePc();                             // new credentials may have come
+    SetupTell(EVENT_ENDED, text, end);
+    ShowSetup();
 }
 
 static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -222,12 +339,17 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
 
     case WM_APP_PAIR:
-        if (wParam == PAIR_CREDENTIALS) {
-            Credentials();
-        } else {
-            ShowStatus(((std::string *)lParam)->c_str());
-            delete (std::string *)lParam;
-        }
+        PairEvent(wParam, (std::string *)lParam);
+        return 0;
+
+    case WM_APP_NETWORK:
+        if (wParam != 0) Log("ERROR network: the IP settings are saved, but not in use (%lu)", (DWORD)wParam);
+        else Log("network: IP settings in use");
+        PairNetwork();
+        return 0;
+
+    case WM_APP_SETUP:
+        Do((SetupAction)wParam);
         return 0;
 
     case WM_APP_REPLAY:
@@ -247,13 +369,13 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
 
     case WM_KEYDOWN:
-        if (s_state != APP_SETUPTEST) break;
-        SetupTestKey(wParam);
+        if (!SetupShown()) break;
+        if (!InputTestKey(wParam)) SetupKey(wParam);
         return 0;
 
     case WM_CHAR:
-        if (s_state != APP_SETUPTEST) break;
-        SetupTestChar(wParam);
+        if (!SetupShown()) break;
+        SetupChar(wParam);
         return 0;
 
     case WM_HOTKEY:             // the other way for the keys thread to know
@@ -280,6 +402,11 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         case TIMER_HELLO: SessionHello(); break;
         case TIMER_ALIVE:
             if (s_state == APP_CONNECTING && SessionUsed()) s_state = APP_SESSION;
+            CheckLogon();
+            if (SessionHidden() && SessionUsed() && SessionSeconds() >= REVEAL_S) {
+                Log("Media Center has not said that it is ready: showing it anyway");
+                Reveal();
+            }
             SessionLogState();
             break;
         }
@@ -306,10 +433,10 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         KillTimer(hWnd, TIMER_PRESS);
         KillTimer(hWnd, TIMER_WIND);
         InputStopRemote();
+        SetupStop();
         SessionStop();
         PlaybackClose();
         RdpDestroy();
-        SetupTestStop();
         if (s_hBlack != NULL) DestroyWindow(s_hBlack);
         s_hBlack = NULL;
         LogWindow(NULL);
@@ -322,7 +449,6 @@ static LRESULT CALLBACK MainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
 static BOOL CreateWindows(HINSTANCE hInst)
 {
     WNDCLASS wc;
-    LOGFONT lf;
     RECT rc;
 
     memset(&wc, 0, sizeof(wc));
@@ -338,16 +464,10 @@ static BOOL CreateWindows(HINSTANCE hInst)
         rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hInst, NULL);
     if (g_hMain == NULL) return FALSE;
     s_hView = CreateWindow(L"STATIC", L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, g_hMain, NULL, hInst, NULL);
-    s_hStatus = CreateWindow(L"STATIC", L"Starting", WS_CHILD | WS_VISIBLE | SS_CENTER, 0, 0, 0, 0, g_hMain, NULL,
-        hInst, NULL);
     s_hList = CreateWindow(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
         0, 0, 0, 0, g_hMain, NULL, hInst, NULL);
-    if (s_hView == NULL || s_hStatus == NULL || s_hList == NULL) return FALSE;
+    if (s_hView == NULL || s_hList == NULL) return FALSE;
     LogWindow(s_hList);
-    memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = -64;
-    lf.lfWeight = FW_BOLD;
-    SendMessage(s_hStatus, WM_SETFONT, (WPARAM)CreateFontIndirect(&lf), TRUE);     // lives as long as the program
     wc.lpfnWndProc = DefWindowProc;
     wc.hCursor = NULL;
     wc.lpszClassName = L"PiMcxBlack";
@@ -444,11 +564,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
             replay += 7;
             while (*replay == ' ') replay++;
             Replay(replay);
-        } else if (wcsstr(cmdLine, L"-setuptest") != NULL) {
-            SetupTest();
         } else {
-            if (!fPair) Connect();
-            if (!PairStart(fPair)) Log("ERROR no thread for pairing (%lu)", GetLastError());
+            if (s_hBlack == NULL || !SetupStart(s_hBlack)) Log("ERROR no setup screens (%lu)", GetLastError());
+            UpdatePc();
+            if (s_fSoftware) g_settings.opengl = FALSE;
+            SetupTell(EVENT_START, "", fPair);
+            ShowSetup();
+            Pair(fPair);
             InputStartRemote();
             PlaybackStart();
         }

@@ -63,7 +63,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
+				AdditionalDependencies="ws2.lib iphlpapi.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/pimcx.exe"
 				LinkIncremental="2"
@@ -152,7 +152,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="ws2.lib strmbase.lib strmiids.lib mmtimer.lib"
+				AdditionalDependencies="ws2.lib iphlpapi.lib strmbase.lib strmiids.lib mmtimer.lib"
 				AdditionalOptions=" /subsystem:windowsce,7.00"
 				OutputFile="$(OutDir)/pimcx.exe"
 				LinkIncremental="1"
@@ -528,15 +528,23 @@
 			>
 		</File>
 		<File
-			RelativePath="..\platform\shared\uiexample.cpp"
+			RelativePath=".\setupui.cpp"
 			>
 		</File>
 		<File
-			RelativePath="..\platform\shared\uiexample.h"
+			RelativePath="..\core\setupflow.cpp"
 			>
 		</File>
 		<File
-			RelativePath=".\setuptest.cpp"
+			RelativePath="..\core\setupflow.h"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\netdevice.cpp"
+			>
+		</File>
+		<File
+			RelativePath="..\platform\ce\netdevice.h"
 			>
 		</File>
 		<File

@@ -38,6 +38,8 @@ static CHANNELSTATE s_state[CHANNEL_COUNT];
 static volatile DWORD s_connectedTick;
 static FileWriter s_record;         // scene data, for platform/win32/splashdump
 static DWORD s_recorded;
+static volatile BOOL s_fHidden;      // draws nothing yet: Media Center is not ready
+static unsigned long s_endReason;
 static BOOL s_fReplay;              // there is no PC: nothing is sent
 
 UiPlane g_plane;                    // while it runs, s_splash and s_scene are its own
@@ -77,10 +79,11 @@ class CHost : public SessionHost, public SplashHost
 {
 public:
     void SendReply(int channel, const std::string &data) { QueueSend(channel, data); }
-    void OnShellActive() { Log("*** ShellIsActive: Media Center's shell is running"); }
+    void OnShellActive() { Log("*** ShellIsActive: Media Center's shell is running"); Reveal(); }
     void OnShellDisconnect(unsigned long reason)
     {
         Log("*** ShellDisconnect: reason %lu (2 = initialization error, 15 = closed by the user)", reason);
+        s_endReason = reason;
     }
     void OnLog(const std::string &text) { Log("%s", text.c_str()); }
     bool OnOpenMedia(const std::string &url) { return PlaybackOpen(url); }
@@ -156,6 +159,7 @@ void SessionStart(void)
     char host[128];
 
     memset(s_state, 0, sizeof(s_state));
+    s_endReason = 0;
     s_total = UiPlaneStats();
     WideCharToMultiByte(CP_ACP, 0, g_settings.host, -1, host, sizeof(host), NULL, NULL);
     settings.hostAddress = host;
@@ -206,6 +210,35 @@ static void Record(const BYTE *p, DWORD size)
     }
 }
 
+// While hidden it only follows the data; the PC waits for the answers
+static bool StartPlane(void)
+{
+    if (g_plane.Running()) return true;
+    if (!g_plane.Start(&s_splash, &s_scene, g_settings.width, g_settings.height, g_settings.display && !s_fHidden)) {
+        Log("ERROR %s (%lu)", g_plane.Error(), GetLastError());
+        return false;
+    }
+    if (!g_settings.display || s_fHidden) return true;
+    if (g_plane.Error()[0] != 0) Log("ERROR %s", g_plane.Error());
+    else if (g_plane.OpenGl()) Log("the UI is drawn with OpenGL ES");
+    else Log("the UI is drawn in software%s%s", g_plane.GlError()[0] != 0 ? ": " : "", g_plane.GlError());
+    if (g_plane.Error()[0] == 0) Log("UI plane created; Scroll Lock hides and shows it, Ctrl+Alt+Q exits");
+    return true;
+}
+
+BOOL SessionHidden(void) { return s_fHidden; }
+unsigned long SessionEndReason(void) { return s_endReason; }
+
+void SessionReveal(void)
+{
+    BOOL fRunning = g_plane.Running();
+
+    s_fHidden = FALSE;
+    if (!fRunning) return;
+    g_plane.Stop(true);
+    StartPlane();
+}
+
 void SessionData(const char *channel, const BYTE *data, size_t size)
 {
     int i;
@@ -221,14 +254,7 @@ void SessionData(const char *channel, const BYTE *data, size_t size)
         InputKeyAnswered();
         Record(data, (DWORD)size);
         if (s_connectedTick == 0) return;       // the end has been handled already
-        if (!g_plane.Running() && !g_plane.Start(&s_splash, &s_scene, g_settings.width, g_settings.height, g_settings.display != FALSE))
-            Log("ERROR %s (%lu)", g_plane.Error(), GetLastError());
-        if (s_state[i].received == 1 && g_settings.display) {
-            if (g_plane.Error()[0] != 0) Log("ERROR %s", g_plane.Error());
-            else if (g_plane.OpenGl()) Log("the UI is drawn with OpenGL ES");
-            else Log("the UI is drawn in software%s%s", g_plane.GlError()[0] != 0 ? ": " : "", g_plane.GlError());
-            if (g_plane.Error()[0] == 0) Log("UI plane created; Scroll Lock hides and shows it, Ctrl+Alt+Q exits");
-        }
+        StartPlane();
         g_plane.Receive(data, size);
     } else {
         s_session.Receive(i, data, size);
@@ -237,7 +263,9 @@ void SessionData(const char *channel, const BYTE *data, size_t size)
 
 void SessionConnected(void)
 {
+    s_fHidden = SetupShown();
     s_connectedTick = GetTickCount() | 1;       // never 0
+    SetupTell(EVENT_PREPARING, "", 0);
     if (s_session.HasCap("RUI")) SetTimer(g_hMain, TIMER_HELLO, HELLO_MS, NULL);
 }
 
@@ -258,9 +286,9 @@ void SessionDisconnected(void)
         g_plane.Stop();
         if (g_settings.compare) SaveCompared();
     }
+    s_fHidden = FALSE;
     s_soundOut.Stop();
     PlaybackClose();
-    ShowBlack();
 }
 
 BOOL SessionIsConnected(void) { return s_connectedTick != 0; }
@@ -281,8 +309,7 @@ void SessionHello(void)
     KillTimer(g_hMain, TIMER_HELLO);
     if (s_connectedTick == 0 || s_state[CHANNEL_SPLASH].received != 0) return;
     Log("nothing on splash yet, sending our handshake first");
-    if (g_plane.Start(&s_splash, &s_scene, g_settings.width, g_settings.height, g_settings.display != FALSE))
-        g_plane.SayHello();
+    if (StartPlane()) g_plane.SayHello();
 }
 
 void SessionLogState(void)

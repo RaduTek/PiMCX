@@ -183,7 +183,7 @@ bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool di
     m_gl = false;
     m_glError = "";
     m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
-    m_data = CreateEvent(NULL, FALSE, FALSE, NULL);
+    m_data = CreateEvent(NULL, FALSE, !m_packets.empty(), NULL);
     if (display && m_window != NULL) {
         // The context belongs to the thread, so that has to try
         ready = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -209,7 +209,7 @@ bool UiPlane::Start(Splash *splash, Scene *scene, int width, int height, bool di
     return true;
 }
 
-void UiPlane::Stop()
+void UiPlane::Stop(bool keepData)
 {
     VC4OVL_REQUEST req;
     size_t i;
@@ -225,9 +225,11 @@ void UiPlane::Stop()
     if (m_stop != NULL) CloseHandle(m_stop);
     if (m_data != NULL) CloseHandle(m_data);
     m_stop = m_data = NULL;
-    for (i = 0; i < m_packets.size(); i++) delete m_packets[i];
-    m_packets.clear();
-    m_waiting = 0;
+    if (!keepData) {
+        for (i = 0; i < m_packets.size(); i++) delete m_packets[i];
+        m_packets.clear();
+        m_waiting = 0;
+    }
     if (m_hdc != NULL) {
         memset(&req, 0, sizeof(req));
         req.dwFlags = VC4OVL_FLAG_UI;

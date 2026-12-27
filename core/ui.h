@@ -161,6 +161,7 @@ private:
     void ScrollTo(int position, bool jump);
     void ScrollToFocus(bool jump);
     int Scroll() const;                                 // now
+    static bool HasFocusable(const UiPage &page, int tab);
     bool KeyInTabs(UiKey key);                          // false: as on other pages
     void StartFocus(bool jump);
     RasterImage *GetText(const std::string &text, int size, bool bold, int width);

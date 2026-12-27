@@ -24,6 +24,8 @@ public:
     // Reads the files; false (and a log line) if there is no usable identity.
     // Waits for a new PC if none is paired yet or fPair is set.
     bool Open(const std::string &folder, bool fPair);
+    // The PC of the folder and its credentials; the settings in pimcx.ini stay
+    static bool Forget(const std::string &folder);
     // WSAStartup is up to the caller
     bool Start(const std::string &localAddress, int port, std::string *error);
     void Run(int timeoutMs);

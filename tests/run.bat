@@ -18,6 +18,7 @@ call :session || exit /b 1
 call :scene || exit /b 1
 call :ui || exit /b 1
 call :netpages || exit /b 1
+call :flow || exit /b 1
 call :sounds || exit /b 1
 call :rtsp || exit /b 1
 call :player || exit /b 1
@@ -42,6 +43,10 @@ exit /b %ERRORLEVEL%
 :scene
 call :test scene "%CORE%\scene.cpp" "%CORE%\raster.cpp" "%CORE%\splash.cpp"
 exit /b %ERRORLEVEL%
+
+:flow
+call :test flow "%CORE%\setupflow.cpp" "%CORE%\netpages.cpp" "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
+exit /b
 
 :netpages
 call :test netpages "%CORE%\netpages.cpp" "%CORE%\ui.cpp" "%CORE%\uiart.cpp" "%CORE%\raster.cpp"
@@ -103,5 +108,10 @@ set OUT=%TEMP%\pimcx-tests\%1
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /W4 /WX /EHsc /O2 /Fo"%OUT%\\" /Fe"%OUT%\test_%1.exe" "%~dp0test_%1.cpp" %2 %3 %4 %5 %6 %7 %8
 if errorlevel 1 exit /b 1
-"%OUT%\test_%1.exe"
-exit /b %ERRORLEVEL%
+"%OUT%\test_%1.exe" > "%OUT%\output.txt" 2>&1
+set RESULT=%ERRORLEVEL%
+type "%OUT%\output.txt"
+if not %RESULT%==0 exit /b %RESULT%
+rem Windows wants to elevate programs with "setup" in the name: then nothing runs, without an error
+findstr /c:"passed" "%OUT%\output.txt" >nul || (echo FAILED: test_%1 has not finished & exit /b 1)
+exit /b 0

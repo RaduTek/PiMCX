@@ -898,6 +898,15 @@ void Ui::DrawFurniture(const UiPage &page, float alpha)
     Put(Art(UIART_LOGO), WIZARD_RIGHT - 40, 48, 40, 40, 0xFFFFFFFFu, alpha);
 }
 
+// On a tab with only text that does not recede: the focus never gets there
+bool Ui::HasFocusable(const UiPage &page, int tab)
+{
+    size_t i;
+
+    for (i = 0; i < page.elements.size(); i++) if (page.elements[i].tab == tab && page.elements[i].id != 0 && page.elements[i].enabled) return true;
+    return false;
+}
+
 void Ui::DrawFocus(const UiPage &page)
 {
     int at = Find(page, page.focus);
@@ -1032,10 +1041,11 @@ void Ui::DrawTabPage(const UiPage &page, bool active)
     m_fades.clear();
     DrawTabs(page, active);
 
+    if (moves) t = Ease(m_now - m_tabStart, TAB_MS);
     // What is below steps back while the tabs have the focus
+    if (!HasFocusable(page, t < 0.5f ? m_oldTab : page.tab)) focus = 0;
     below = alpha * (1 - PAGE_FADES * focus);
     m_zoom = 1 - PAGE_SHRINKS * focus;
-    if (moves) t = Ease(m_now - m_tabStart, TAB_MS);
     if (t < 0.5f) {                         // the old one goes, then the new one comes
         AddFade(true, VIEW_TOP - 2, VIEW_TOP + VIEW_FADE);
         AddFade(true, VIEW_BOTTOM + 2, VIEW_BOTTOM - VIEW_FADE);

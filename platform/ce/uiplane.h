@@ -82,7 +82,7 @@ public:
     // their hosts. display: false only follows the data. The thread runs even if
     // the plane cannot be created; Error() tells why.
     bool Start(Splash *splash, Scene *scene, int width, int height, bool display);
-    void Stop();
+    void Stop(bool keepData = false);               // keepData: for another Start with the same scene
     bool Running() const { return m_thread != NULL; }
     DWORD ThreadId() const { return m_threadId; }
     const char *Error() const { return m_error; }
