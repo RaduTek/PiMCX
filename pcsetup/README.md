@@ -36,3 +36,13 @@ Visual Studio 2008, or without it:
     C:\Windows\Microsoft.NET\Framework\v3.5\MSBuild.exe pcsetup\PiMCXSetup.csproj /p:Configuration=Release
 
 `tests\run.bat pcsetup` tests the identity with the device's own code and with openssl. It installs nothing.
+
+## Forwarder for slow connections (optional)
+`Forwarder.cs` is a separate program, not part of PiMCXSetup. Media Center sends only 8 KB per round trip, so the menus lag
+when the extender is on a powerline adapter or Wi-Fi (`docs/protocol.md`). The forwarder runs on the PC and confirms the data
+at once. On a cable it is not needed.
+
+    C:\Windows\Microsoft.NET\Framework\v3.5\csc.exe -optimize -out:PiMCXForward.exe pcsetup\Forwarder.cs
+
+Run `PiMCXForward.exe` on the PC, allow TCP port 3391 in its firewall, and put `Port=3391` in the extender's `settings.ini`.
+Options: `-port N` (3391), `-to host` (this PC), `-toport N` (3390). Tried with the menus; not with music or video.
