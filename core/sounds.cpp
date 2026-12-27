@@ -4,7 +4,7 @@
 //
 // sounds.cpp - sounds of the user interface, see sounds.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include "sounds.h"

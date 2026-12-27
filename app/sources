@@ -1,0 +1,42 @@
+# pimcx.exe: the program (README.md). The OS design's subproject mcxapp builds it.
+
+TARGETNAME=pimcx
+TARGETTYPE=PROGRAM
+EXEENTRY=WinMainCRTStartup
+# For the threads, too, which take it from here; CE's build gives 64 KB otherwise
+LDEFSTACK=/STACK:262144,4096
+# After the libraries, also with several processors
+SYNCHRONIZE_DRAIN=1
+
+# Remote Desktop's control: mstsax.h
+INCLUDES=$(INCLUDES);$(_PUBLICROOT)\rdp\sdk\inc
+
+TARGETLIBS= \
+    ..\platform\ce\obj\$(_CPUINDPATH)\mcxce.lib \
+    ..\platform\shared\obj\$(_CPUINDPATH)\mcxshared.lib \
+    ..\core\obj\$(_CPUINDPATH)\mcxcore.lib \
+    $(_PUBLICROOT)\directx\sdk\lib\$(_CPUINDPATH)\strmbase.lib \
+    $(_PUBLICROOT)\directx\sdk\lib\$(_CPUINDPATH)\strmiids.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\ole32.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\oleaut32.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\uuid.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\mmtimer.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\ws2.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\iphlpapi.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\commctrl.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\coredll.lib \
+    $(_COMMONSDKROOT)\lib\$(_CPUINDPATH)\corelibc.lib
+
+SOURCES= \
+    appinput.cpp \
+    applog.cpp \
+    mcsession.cpp \
+    pairthread.cpp \
+    panels.cpp \
+    pimcx.cpp \
+    playback.cpp \
+    rdpcontrol.cpp \
+    replay.cpp \
+    settings.cpp \
+    setupui.cpp \
+    volume.cpp

@@ -4,7 +4,7 @@
 //
 // test_osd.cpp - tests for core\osd above core\scene. With a file name: saves a picture of it
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <stdio.h>
 #include "../core/scene.h"
 #include "../core/osd.h"

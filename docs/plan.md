@@ -27,7 +27,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   powerline adapter. A TCP forwarder on the PC, which confirms the data at once, made it 0.05-0.13 s with either. Not
   used: a cable is fast enough without it. For slow connections it is kept as `pcsetup/Forwarder.cs`.
 - The now playing screen took 230 ms per frame before drawing stopped allocating memory; not measured since.
-- The Pi 1 is untested and has no SDK yet. Is composition fast enough there? Fallbacks: fewer animations, or the 480p
+- The Pi 1 is untested. Is composition fast enough there? Fallbacks: fewer animations, or the 480p
   menus of the settings.
 - The specification only names the animation curves (ease in, S-curve and so on); their shapes in
   `core/scene` are assumed. Compare the movement with Media Center on the PC.

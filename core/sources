@@ -1,0 +1,25 @@
+# Protocols, pictures and screens: no operating system calls beyond Win32
+# Part of the subproject mcxapp (os\README.md). app links it into pimcx.exe.
+
+TARGETNAME=mcxcore
+TARGETTYPE=LIBRARY
+
+SOURCES= \
+    crypto.cpp \
+    dslr.cpp \
+    netpages.cpp \
+    osd.cpp \
+    pairing.cpp \
+    raster.cpp \
+    remote.cpp \
+    rtp.cpp \
+    rtsp.cpp \
+    scene.cpp \
+    session.cpp \
+    setupflow.cpp \
+    sounds.cpp \
+    splash.cpp \
+    ui.cpp \
+    uiart.cpp \
+    upnp.cpp \
+    wmrtp.cpp

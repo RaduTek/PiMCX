@@ -29,17 +29,15 @@ Milestones and open questions: `docs/plan.md`. Verified protocol facts: `docs/pr
 - `tests/`: small sanitised test data and tests.
 
 ## Toolchains
-- Device: Visual Studio 2008 (in the CEonPi build VM), Smart Device projects against the SDK
-  `RaspiCE_Pi2`, exported from the RaspiCE OS design's `raspi2 ARMV7 Release` configuration. Visual
-  Studio labels it "ARMv4I"; that is only its name for ARM device platforms. No Pi 1 (ARMV6) SDK yet.
+- Device: Platform Builder 7 in Visual Studio 2008 (in the CEonPi build VM). The app is the subproject `mcxapp` of the OS design,
+  built with `sources` files (`os/README.md`), for ARMV7 (Pi 3) and ARMV6 (Pi 1). No SDK is used. A program for the Pi 3 must not
+  go on a Pi 1: CE's libraries for it contain ARMv7 instructions.
+- A new `.cpp` file goes into the `sources` file of its folder. No two files of the app may have the same name, in any folder.
 - Desktop: Visual Studio 2019 on the host PC. `tests\run.bat` builds and runs the tests.
 - `core/` must compile with both. So no C99 in `.c` files (declarations at the start of a block) and
   no C++11 (`auto`, lambdas, `nullptr`, range `for`, `<stdint.h>`).
-- VS2008: a file must include a C header (`<stdlib.h>`, `<windows.h>`) before the first C++ header (`<string>`,
-  `<algorithm>`). Otherwise the SDK's `stdlib.h` fails at line 146 (`_malloca`: undeclared identifier).
-  `tools/build.py` does not show this error: it uses only the SDK's headers.
 - The coding agent can build and run the desktop side on the host, and builds and tries the device application with
-  `python tools\build.py --run` (CE 7 compiler from `Z:`, SDK export from the RaspiCE OS design, CEonPi's bench tools).
+  `python tools\build.py --run` (CE 7 compiler from `Z:`, libraries from the OS design's build, CEonPi's bench tools).
   Traps of its C++ library: `app/README.md`. It cannot replace a test by the user.
 
 ## Rules

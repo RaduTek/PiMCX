@@ -4,7 +4,7 @@
 //
 // ui.cpp - pages, focus and animations, see ui.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

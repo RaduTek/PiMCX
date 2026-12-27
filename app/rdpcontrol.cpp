@@ -7,7 +7,7 @@
 // Hosts mstscax.dll, connects to the PC's extender port and opens the extender's virtual
 // channels.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <ole2.h>
 #include <olectl.h>

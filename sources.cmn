@@ -1,0 +1,25 @@
+# Settings for all folders of the subproject mcxapp (os\README.md). CE's build reads this file
+# before each "sources", but does not compile again when it changes: delete the obj folders then.
+
+RELEASETYPE=LOCAL
+
+_COMMONPUBROOT=$(SG_OUTPUT_ROOT)
+__PROJROOT=$(_PROJECTROOT)
+_ISVINCPATH=$(_WINCEROOT)\public\common\sdk\inc
+_OEMINCPATH=$(_WINCEROOT)\public\common\oak\inc;$(_WINCEROOT)\public\common\sdk\inc
+
+INCLUDES=$(INCLUDES);$(_WINCEROOT)\public\common\sdk\inc
+INCLUDES=$(INCLUDES);$(_WINCEROOT)\public\common\oak\inc
+INCLUDES=$(INCLUDES);$(_WINCEROOT)\public\common\ddk\inc
+
+WARNLEVEL=3
+CDEFINES=$(CDEFINES) -DUNICODE -D_UNICODE
+
+# DirectShow's base classes have wchar_t as unsigned short: the same everywhere, or names differ
+NO_WCHAR_T=1
+
+# The C++ library's containers expect it; the program itself throws nothing
+EXCEPTION_CPP=ENABLE_WITHOUT_SEH
+
+# The C++ library with its real lock (platform\ce\lockit.cpp): the program has several threads
+DEFINE_MT=1

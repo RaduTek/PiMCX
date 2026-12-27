@@ -6,7 +6,7 @@
 //
 // The PC finds the device here, also later: whenever it does, it sends its credentials again.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include "../platform/shared/pairapp.h"
 

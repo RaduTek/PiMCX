@@ -4,7 +4,7 @@
 //
 // applog.cpp - pimcx.log and the log in the window, see app.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <stdio.h>
 #include <stdarg.h>

@@ -9,7 +9,7 @@
 // image go into one call. Gradients are computed per pixel from the position on
 // the screen, as core/raster does it. The result has premultiplied alpha.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

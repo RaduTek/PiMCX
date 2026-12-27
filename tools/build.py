@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Builds a device project on this PC, without Visual Studio, for quick tests.
+"""Builds pimcx.exe on this PC, without Platform Builder, for quick tests.
 
-    python tools/build.py [project.vcproj] [--rebuild] [--run [options] | --replay [file] [--with=options]]
+    python tools/build.py [--board raspi1|raspi2] [--rebuild] [--run [options] | --replay [file] [--with=options]]
     python tools/build.py --log
 
-Takes the files and libraries from the .vcproj, the CE 7 compiler from the build
-VM's C:\\WINCE700 (WINCE_ROOT, default Z:\\) and headers and libraries from the SDK
-export in the RaspiCE OS design (PIMCX_SDK). The result is in temp/build/<name>.
+Takes the files, options and libraries from the "sources" files, as the OS design's subproject does, the
+compiler and headers from the build VM's C:\\WINCE700 (WINCE_ROOT, default Z:\\) and the libraries of
+Windows CE from the OS design's own build for the board. The result is in temp/build/<board>. The image
+does not take it from there: it builds its own.
 
 --run ends the copy on the Pi, replaces it (in \\Temp) and starts it, through CEonPi's
 utils/bench.py. Everything after it goes to the program. --log fetches its log to temp/pimcx.log.
@@ -20,62 +21,62 @@ import concurrent.futures
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINCE = os.environ.get("WINCE_ROOT", "Z:\\")
-SDK = os.environ.get("PIMCX_SDK", os.path.join(
-    os.path.dirname(ROOT), "CEonPi", "projects", "RaspiCE", "RaspiCE", "SDKs", "SDK1", "obj", "RaspiCE_Pi2"))
+DESIGN = os.path.join(ROOT, "os", "PiMCX", "Wince700")
+CPUS = {"raspi1": "ARMV6", "raspi2": "ARMV7"}
 BIN = os.path.join(WINCE, "sdk", "bin", "i386", "arm")
-INCLUDE = os.path.join(SDK, "Include", "ARMv4I")
-LIB = os.path.join(SDK, "Lib", "ARMv4I")
-IMAGE = os.path.join(ROOT, "os", "PiMCX", "bin")
 BENCH = os.path.join(os.path.dirname(ROOT), "CEonPi", "utils", "bench.py")
+FOLDERS = ["core", "platform/shared", "platform/ce", "app"]
 
-# What Visual Studio 2008 passes for Release (its BuildLog.htm)
-CFLAGS = ["/nologo", "/O2", "/Os", "/DNDEBUG", "/D_WIN32_WCE=0x700", "/DUNDER_CE", "/DWINCE", "/D_WINDOWS", "/DARM",
-          "/D_ARM_", "/D_UNICODE", "/DUNICODE", "/EHsc", "/MT", "/fp:fast", "/GR-", "/W3", "/c", "/Z7", "/TP", "/QRfpe-",
-          "/D_USE_ATTRIBUTES_FOR_SAL=0"]      # notes for code analysis; their header is not in the SDK
-# Visual Studio's own libraries for CE are not on this PC; CE's C++ library does the same
-LIBS = ["coredll.lib", "corelibc.lib", "ole32.lib", "oleaut32.lib", "uuid.lib", "commctrl.lib"]
-LFLAGS = ["/nologo", "/INCREMENTAL:NO", "/MANIFEST:NO", "/NODEFAULTLIB:oldnames.lib", "/NODEFAULTLIB:libcmt.lib", "/NODEFAULTLIB:libcpmt.lib", "/DEBUG", "/STACK:262144,4096",
-          "/OPT:REF", "/OPT:ICF", "/ENTRY:WinMainCRTStartup", "/DYNAMICBASE:NO", "/subsystem:windowsce,7.00",
-          "/MACHINE:THUMB"]
+# What Platform Builder passes (C:\\WINCE700\\build.log), except debug information in the object files.
+# The settings in sources.cmn have to be repeated here
+CFLAGS = ["/nologo", "/Gy", "/c", "/Ox", "/Os", "/GF", "/Z7", "/DTHUMBSUPPORT", "/D_CRT_SECURE_NO_DEPRECATE",
+          "/D_USE_32BIT_TIME_T", "/DUNICODE", "/D_UNICODE", "/DUNDER_CE=700", "/D_WIN32_WCE=0x700", "/DWIN32", "/DSTRICT",
+          "/DARM", "/D_ARM_", "/D_MIDL_USE_GUIDDEF_", "/DNDEBUG=1", "/DINTERNATIONAL", "/DINTLMSG_CODEPAGE=1252",
+          "/QRfpe-", "/QRinterwork-return", "/Zc:wchar_t-", "/Zc:forScope-", "/wd4867", "/wd4430", "/wd4603", "/wd4627",
+          "/wd4100", "/wd4201", "/wd4115", "/wd4214", "/wd4049", "/wd4505", "/W3", "/EHs", "/GR-"]
+LFLAGS = ["/nologo", "/INCREMENTAL:NO", "/MANIFEST:NO", "/NODEFAULTLIB", "/DEBUG", "/OPT:REF", "/OPT:ICF",
+          "/LARGEADDRESSAWARE", "/subsystem:windowsce,7.00", "/MACHINE:THUMB"]
 
 
-def read_project(path):
-    root = ET.parse(path).getroot()
-    folder = os.path.dirname(os.path.abspath(path))
-    release = [c for c in root.iter("Configuration") if c.get("Name").startswith("Release|")][0]
-    libs, program = [], root.get("Name")
-    for tool in release.iter("Tool"):
-        if tool.get("Name") == "VCLinkerTool":
-            libs = tool.get("AdditionalDependencies", "").split()
-            if tool.get("OutputFile"):
-                program = os.path.splitext(re.split(r"[\\/]", tool.get("OutputFile"))[-1])[0]
-    sources = []
-    for f in root.iter("File"):
-        name = os.path.normpath(os.path.join(folder, f.get("RelativePath")))
-        if not name.lower().endswith((".cpp", ".c")):
-            continue
-        options = []
-        for c in f.iter("FileConfiguration"):
-            if c.get("Name").startswith("Release|"):
-                for tool in c.iter("Tool"):
-                    if tool.get("TreatWChar_tAsBuiltInType") == "false":
-                        options.append("/Zc:wchar_t-")
-        sources.append((name, options))
-    sources.append((os.path.join(ROOT, "tools", "lockit.cpp"), []))
-    return program, sources, libs
+def read_sources(folder, macros):
+    """The settings of a "sources" file, with sources.cmn before it. No conditions, only NAME=value."""
+    macros = dict(macros)
+    for path in (os.path.join(ROOT, "sources.cmn"), os.path.join(ROOT, folder, "sources")):
+        with open(path) as f:
+            text = re.sub(r"^#.*\n", "", f.read(), flags=re.M)
+        for line in re.sub(r"\\[ \t]*\n", " ", text).splitlines():
+            name, found, value = line.partition("=")
+            if found:
+                macros[name.strip()] = re.sub(r"\$\((\w+)\)", lambda m: macros.get(m.group(1), ""), value).strip()
+    return macros
+
+
+def read_project(cpu):
+    """Returns the files with their options, the libraries and the linker's options"""
+    built = os.path.join(DESIGN, "%s_%s_Retail" % ({c: b for b, c in CPUS.items()}[cpu], cpu), "cesysgen")
+    macros = {"_WINCEROOT": WINCE.rstrip("\\/"), "_PUBLICROOT": os.path.join(WINCE, "public"), "_CPUINDPATH": cpu + "\\retail",
+              "SG_OUTPUT_ROOT": built, "_COMMONSDKROOT": os.path.join(built, "sdk")}
+    files = []
+    for folder in FOLDERS:
+        settings = read_sources(folder, macros)
+        options = ["/D" + cpu, "/QRarch" + cpu[-1]]
+        options += ["/I" + d.strip() for d in settings["INCLUDES"].split(";") if d.strip()]
+        files += [(os.path.normpath(os.path.join(ROOT, folder, s)), options) for s in settings["SOURCES"].split()]
+    # The last one is the program; its own libraries are not needed, the files are linked together
+    libs = [l for l in settings["TARGETLIBS"].split() if not l.startswith("..")]
+    return files, libs, [settings["LDEFSTACK"], "/ENTRY:" + settings["EXEENTRY"]]
 
 
 def environment():
     env = dict(os.environ)
-    env["INCLUDE"], env["LIB"] = INCLUDE, LIB
+    env.pop("INCLUDE", None)
+    env.pop("LIB", None)
     env["PATH"] = BIN + ";" + os.path.dirname(BIN) + ";" + env["PATH"]     # mspdb80.dll
     return env
 
@@ -108,15 +109,15 @@ def up_to_date(source, options, out):
         return False
 
 
-def build(project, rebuild=False):
+def build(board, rebuild=False):
     """Returns the path of the program, or None"""
     start = time.time()
-    for folder in (BIN, INCLUDE, LIB):
-        if not os.path.isdir(folder):
-            print("not found: " + folder)
+    sources, libs, options = read_project(CPUS[board])
+    for path in [BIN] + libs:
+        if not os.path.exists(path):
+            print("not found: %s%s" % (path, "" if path == BIN else ". Build the OS design for %s first" % board))
             return None
-    name, sources, libs = read_project(project)
-    out = os.path.join(ROOT, "temp", "build", name)
+    out = os.path.join(ROOT, "temp", "build", board)
     os.makedirs(out, exist_ok=True)
     env = environment()
     todo = [s for s in sources if rebuild or not up_to_date(s[0], s[1], out)]
@@ -128,16 +129,13 @@ def build(project, rebuild=False):
             failed = failed or not ok
     if failed:
         return None
-    exe = os.path.join(out, name + ".exe")
+    exe = os.path.join(out, "pimcx.exe")
     objects = [os.path.join(out, os.path.splitext(os.path.basename(s[0]))[0] + ".obj") for s in sources]
-    r = subprocess.run([os.path.join(BIN, "link.exe")] + LFLAGS + ["/OUT:" + exe, "/PDB:" + exe[:-3] + "pdb"] +
-                       libs + LIBS + objects, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    r = subprocess.run([os.path.join(BIN, "link.exe")] + LFLAGS + options + ["/OUT:" + exe, "/PDB:" + exe[:-3] + "pdb"] +
+                       libs + objects, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode != 0:
         print(r.stdout.decode("mbcs", "replace"))
         return None
-    if name == "pimcx":                         # the OS design takes it from there
-        os.makedirs(IMAGE, exist_ok=True)
-        shutil.copy2(exe, IMAGE)
     print("%s: %d of %d files compiled, %d bytes, %.0f s" % (exe, len(todo), len(sources), os.path.getsize(exe), time.time() - start))
     return exe
 
@@ -175,7 +173,7 @@ def replay(exe, recording, options):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("project", nargs="?", default=os.path.join(ROOT, "app", "mcxapp.vcproj"))
+    p.add_argument("--board", choices=sorted(CPUS), default="raspi2", help="default %(default)s")
     p.add_argument("--rebuild", action="store_true", help="compile everything")
     p.add_argument("--run", nargs=argparse.REMAINDER, help="start it on the Pi")
     p.add_argument("--replay", nargs="?", const="", metavar="FILE", help="draw a recording on the Pi")
@@ -185,7 +183,7 @@ def main():
     if a.log:
         print(fetch_log())
         return 0
-    exe = build(a.project, a.rebuild)
+    exe = build(a.board, a.rebuild)
     if exe is None:
         return 1
     if a.replay is not None:

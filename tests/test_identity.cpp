@@ -5,7 +5,7 @@
 // test_identity.cpp - does the device's code take an identity that the PC setup made?
 //   test_identity <folder>
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <stdio.h>
 #include <string>
 #include "../platform/shared/pairapp.h"

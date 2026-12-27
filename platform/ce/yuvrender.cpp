@@ -4,7 +4,7 @@
 //
 // yuvrender.cpp - see yuvrender.h. Uses CE's DirectShow base classes, see feedsource.cpp.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "yuvrender.h"
 #ifndef min
 #define min(a, b)       ((a) < (b) ? (a) : (b))

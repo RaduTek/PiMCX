@@ -4,7 +4,7 @@
 //
 // graphplayer.cpp - see graphplayer.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "graphplayer.h"
 #include <dshow.h>
 #include <math.h>

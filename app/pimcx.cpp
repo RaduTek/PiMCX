@@ -13,7 +13,7 @@
 //     -replay shows a recording (default: pimcx.splash) without the PC, logs the frame times and ends
 //     -quit   ends the program that is running; the exit code is 0 when it is gone
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include "../platform/shared/pairserver.h"
 #include <pm.h>

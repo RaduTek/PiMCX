@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //
-// lockit.cpp - the lock of the C++ library, for tools/build.py only: Visual Studio has it in
-// its libcmt.lib for CE, which is not on this PC
+// lockit.cpp - the lock of the C++ library: CE's own version of the library leaves it out
 //
 #include <windows.h>
 #include <yvals.h>

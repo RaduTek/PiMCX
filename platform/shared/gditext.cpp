@@ -4,7 +4,7 @@
 //
 // gditext.cpp - text from GDI, see gditext.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <string.h>
 #include "gditext.h"
 

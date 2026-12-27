@@ -1,0 +1,18 @@
+# Windows CE: DirectShow, OpenGL ES, sound, input
+# Part of the subproject mcxapp (os\README.md). app links it into pimcx.exe.
+
+TARGETNAME=mcxce
+TARGETTYPE=LIBRARY
+INCLUDES=$(INCLUDES);$(_PUBLICROOT)\directx\sdk\inc;$(_PUBLICROOT)\directx\sdk\samples\dshow\BaseClasses;$(_PUBLICROOT)\gdiex\sdk\inc
+
+SOURCES= \
+    feedsource.cpp \
+    filewriter.cpp \
+    glrender.cpp \
+    graphplayer.cpp \
+    lockit.cpp \
+    netdevice.cpp \
+    remoteinput.cpp \
+    soundout.cpp \
+    uiplane.cpp \
+    yuvrender.cpp

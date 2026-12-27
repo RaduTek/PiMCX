@@ -7,7 +7,7 @@
 // platform/shared/mediaplayer plays music that the PC converts to PCM, platform/ce/graphplayer
 // the original files and Windows Media.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include "../platform/ce/graphplayer.h"
 #include "../platform/shared/mediaplayer.h"

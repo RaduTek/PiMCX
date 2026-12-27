@@ -5,12 +5,17 @@ Debug/
 __pycache__/
 Release/
 *.log
+[Bb]uild.err
+[Bb]uild.wrn
+[Bb]uild*.dat
+build.out
 
 # Visual Studio
 .vs/
 *.suo
 *.user
 *.ncb
+PlatformBuilderTempProject.vcproj
 *.sdf
 
 # Keys and certificates: never commit

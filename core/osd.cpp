@@ -4,7 +4,7 @@
 //
 // osd.cpp - see osd.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <math.h>
 #include <stdio.h>
 #include "osd.h"

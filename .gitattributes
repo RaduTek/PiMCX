@@ -3,6 +3,11 @@
 *.cpp        text eol=crlf
 *.h          text eol=crlf
 *.def        text eol=crlf
+dirs         text eol=crlf
+sources      text eol=crlf
+sources.cmn  text eol=crlf
+makefile     text eol=crlf
+*.pbpxml     text eol=crlf
 *.cs         text eol=crlf
 *.csproj     text eol=crlf
 *.manifest   text eol=crlf

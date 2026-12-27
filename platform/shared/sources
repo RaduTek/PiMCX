@@ -1,0 +1,16 @@
+# What Windows CE and the desktop tests share
+# Part of the subproject mcxapp (os\README.md). app links it into pimcx.exe.
+
+TARGETNAME=mcxshared
+TARGETTYPE=LIBRARY
+
+SOURCES= \
+    gditext.cpp \
+    httprelay.cpp \
+    mediafeed.cpp \
+    mediaplayer.cpp \
+    pairapp.cpp \
+    pairserver.cpp \
+    qosport.cpp \
+    rtspsession.cpp \
+    waveout.cpp

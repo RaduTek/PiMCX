@@ -4,7 +4,7 @@
 //
 // rtsp.cpp - RTSP messages and media descriptions, see rtsp.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>

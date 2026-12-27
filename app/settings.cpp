@@ -4,7 +4,7 @@
 //
 // settings.cpp - pimcx.ini: name=value lines, see app.h and pimcx.ini.example
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <stdio.h>
 #include <stdlib.h>

@@ -7,7 +7,7 @@
 // core/remote and platform/ce/remoteinput translate the remote's buttons; from here they go
 // to the PC through the RDP control, or to the player.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <stdio.h>
 #include <vector>

@@ -7,7 +7,7 @@
 // They belong to a thread of their own, as everything that uses OpenGL ES. The window is lent:
 // Media Center's picture (platform/ce/uiplane) draws on it, too, but only while this does not.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <stdio.h>
 #include <vector>

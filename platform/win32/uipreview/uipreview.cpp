@@ -8,7 +8,7 @@
 // uipreview -splash file    makes the boot picture of os/PiMCX: the logo where the start screen has it, on black
 // uipreview -save folder    saves a picture (.bmp) of every page, and of a page and the light on their way
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>

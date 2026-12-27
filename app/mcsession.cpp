@@ -8,7 +8,7 @@
 // and platform/ce/uiplane draws it on the display driver's UI plane. core/sounds and
 // platform/ce/soundout play the sounds of the user interface.
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include <stdio.h>
 #include <string.h>

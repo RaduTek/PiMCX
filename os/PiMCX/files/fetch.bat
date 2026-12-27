@@ -3,7 +3,8 @@ rem Fetches what the BSP and Platform Builder do not copy to the release folder
 rem (os\README.md). The OS design's PreMakeImage build action.
 setlocal
 set RESULT=0
-call :get "%_OSDESIGNROOT%\bin\pimcx.exe" pimcx.exe "Build app\mcxapp.vcproj, Release, or run tools\build.py"
+rem The subproject builds it. Release and Test share it, and the build copies it only when it links
+call :get "%_OSDESIGNROOT%\..\..\app\obj\%_TGTCPU%\%WINCEDEBUG%\pimcx.exe" pimcx.exe "Build the OS design, its subproject mcxapp makes it"
 call :get "%_OSDESIGNROOT%\..\..\pcsetup\bin\Release\PiMCXSetup.exe" PiMCXSetup.exe "Build pcsetup\PiMCXSetup.csproj, Release"
 rem In place of the BSP's picture
 call :get "%_OSDESIGNROOT%\files\splash.bmp" splash_logo.24.bmp "It belongs to the repository"

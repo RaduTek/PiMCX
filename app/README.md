@@ -6,12 +6,10 @@ the portable code is in `core/`, the rest of the device code in `platform/ce` an
 ## Build
 - For quick tests on the host PC: `python tools\build.py`; with `--run` it also replaces and starts the program on the Pi.
   `--replay` measures the drawing with a recording, `--log` fetches the log.
-- Or open `pimcx.sln` in Visual Studio 2008 with the `RaspiCE_Pi2` SDK installed and build **Release**.
+  `--board raspi1` builds for the Pi 1.
+- The image builds its own: the subproject `mcxapp` of the OS design (`os/README.md`, "The app as a subproject").
 
-The Debug configuration does not define `DEBUG`: DirectShow's headers then want the debug `strmbase.lib`, which the SDK (made from a
-Release image) does not have.
-
-The two ways use different C++ libraries. In CE's own, which `tools\build.py` and Platform Builder use, the text of a
+In CE's C++ library the text of a
 `std::string` begins at an odd address, and copies share it without a lock: give no string to an interface that wants aligned
 data (`waveOut` refuses it), and copy with `assign(data, size)` for another thread.
 

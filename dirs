@@ -1,0 +1,5 @@
+# Subproject mcxapp of the OS design os\PiMCX, in the order of the build
+DIRS= \
+    core \
+    platform \
+    app

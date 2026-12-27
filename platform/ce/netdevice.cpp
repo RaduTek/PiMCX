@@ -5,7 +5,7 @@
 // netdevice.cpp - IP Helper and the registry, see netdevice.h. The values under
 // Comm\\<adapter>\\Parms\\TcpIp are those of CE's own dialog (netui).
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #include <winsock2.h>
 #include "netdevice.h"
 #include <iphlpapi.h>

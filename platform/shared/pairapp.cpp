@@ -4,7 +4,7 @@
 //
 // pairapp.cpp - pairing program without user interface, see pairapp.h
 //
-#define _CRT_SECURE_NO_DEPRECATE
+#define _CRT_SECURE_NO_DEPRECATE 1
 #define _CRT_SECURE_NO_WARNINGS
 #include "pairapp.h"
 #include <stdio.h>
