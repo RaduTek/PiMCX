@@ -337,9 +337,9 @@ void SessionLogState(void)
     now = TakeFrames();
     InputLogKeys();
     LogLoad();
-    Log("connected for %lu s; heartbeats %lu; scene: %lu KB, %lu messages, %u objects, %u KB of data, %u KB waiting",
+    Log("connected for %lu s; heartbeats %lu; received %lu KB, %lu messages; scene: %u objects, %u KB of images, %u KB of data, %u KB waiting",
         SessionSeconds(), s_session.Heartbeats(), s_state[CHANNEL_SPLASH].bytes / 1024, now.messages,
-        (unsigned)now.objects, (unsigned)(now.dataBytes / 1024), (unsigned)(now.waitingBytes / 1024));
+        (unsigned)now.objects, (unsigned)(now.imageBytes / 1024), (unsigned)(now.dataBytes / 1024), (unsigned)(now.waitingBytes / 1024));
 }
 
 void SessionLogSummary(void)

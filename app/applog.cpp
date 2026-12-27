@@ -6,6 +6,7 @@
 //
 #define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
+#include "../platform/ce/gpumemory.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <tlhelp32.h>
@@ -19,10 +20,13 @@ static HWND s_hList;
 
 void LogOpen(void)
 {
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH], old[MAX_PATH];
 
     s_startTick = GetTickCount();
     ExePath(L"pimcx.log", path);
+    ExePath(L"pimcx-old.log", old);          // of the run before: after a crash the program starts again
+    DeleteFile(old);
+    MoveFile(path, old);
     s_log.Open(path, THREAD_PRIORITY_NORMAL);
     if (!s_log.IsOpen()) Log("ERROR cannot write %ls", path);
 }
@@ -144,6 +148,12 @@ void LogLoad(void)
         } while (s_walkNext(list, &entry));
         s_closeSnapshot(list);
     }
+    MEMORYSTATUS memory;
+    memory.dwLength = sizeof(memory);
+    GlobalMemoryStatus(&memory);
+    sprintf(part_, "; memory: %lu of %lu MB free, GPU %d MB", (DWORD)(memory.dwAvailPhys >> 20), (DWORD)(memory.dwTotalPhys >> 20),
+        GpuMemoryFree());
+    text += part_;
     if (s_fReady) Log("%s", text.c_str());      // the first time there is nothing to compare with
     s_fReady = TRUE;
     s_last = now;

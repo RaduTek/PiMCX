@@ -73,7 +73,7 @@ private:
     unsigned int m_white, m_buffers[2];
     std::vector<Vertex> m_vertices;
     Textures m_textures;
-    size_t m_textureBytes;
+    size_t m_textureBytes, m_textureLimit;
     unsigned long m_frame, m_notDrawn;
     GlStats m_stats;
     const char *m_error;

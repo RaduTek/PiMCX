@@ -35,7 +35,7 @@ struct UiPlaneStats
     unsigned long notDrawn;                 // in all
     DWORD parseMs, longestWaitMs;           // for received data
     // Now
-    size_t items, objects, dataBytes, waitingBytes;
+    size_t items, objects, dataBytes, imageBytes, waitingBytes;
     unsigned long messages;
     bool connected;
 };
@@ -119,6 +119,7 @@ private:
     CRITICAL_SECTION m_lock;                // for the next three, m_stats and the video only
     std::vector<Packet *> m_packets;
     size_t m_waiting;
+    bool m_behind;                          // the thread goes before the network
     bool m_hello;
     UiPlaneStats m_stats;
     HANDLE m_thread, m_stop, m_data, m_ready;   // m_ready: OpenGL ES works, or not

@@ -16,6 +16,7 @@
 #define _CRT_SECURE_NO_DEPRECATE 1
 #include "app.h"
 #include "../platform/shared/pairserver.h"
+#include "../platform/ce/videoreserve.h"
 #include <pm.h>
 #include <stdio.h>
 #include <string.h>
@@ -626,6 +627,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
 {
     const WCHAR *replay = wcsstr(cmdLine, L"-replay");
     const WCHAR *option;
+    int blocks;
     BOOL fPair = wcsstr(cmdLine, L"-pair") != NULL, fQuit = wcsstr(cmdLine, L"-quit") != NULL;
     HANDLE hRunning = CreateMutex(NULL, FALSE, L"PiMcxApp");
     BOOL fRunning = GetLastError() == ERROR_ALREADY_EXISTS;
@@ -656,6 +658,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     option = wcsstr(cmdLine, L"-software");
     if (option != NULL) s_fSoftware = TRUE;
     if (wcsstr(cmdLine, L"-compare") != NULL) g_settings.compare = TRUE;
+    blocks = VideoReserveTake();
+    if (blocks > 0) Log("memory for videos: %d of %d blocks", blocks, VideoReserveSize());
     InputStart();
     if (LogHr("CoInitializeEx", CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
         SetTimer(g_hMain, TIMER_ALIVE, ALIVE_MS, NULL);

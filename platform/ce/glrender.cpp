@@ -16,8 +16,15 @@
 #include <string>
 #include "glrender.h"
 #include "../../bsp/include/eglwindow.h"
+#include "gpumemory.h"
 
-#define TEXTURE_LIMIT       (32 * 1024 * 1024)
+// A 1080p video needs 23 MB of the VideoCore's memory. Without them the decoder fails, and the
+// firmware's media service answers nobody until the next restart. A texture takes a little
+// more than its pixels.
+#define TEXTURE_MOST        (32 * 1024 * 1024)
+#define TEXTURE_LEAST       (12 * 1024 * 1024)
+#define VIDEO_MB            32
+#define TEXTURE_BYTES_IN_MB (850 * 1024)
 #define MAX_TEXTURE         2048
 #define MAX_ITEMS           4096            // per frame; 16-bit indices
 
@@ -190,7 +197,7 @@ static double Milliseconds()
 
 GlRender::GlRender()
     : m_gl(NULL), m_display(NULL), m_surface(NULL), m_context(NULL), m_width(0), m_height(0), m_white(0),
-      m_textureBytes(0), m_frame(0), m_notDrawn(0), m_error("")
+      m_textureBytes(0), m_textureLimit(TEXTURE_MOST), m_frame(0), m_notDrawn(0), m_error("")
 {
     memset(m_programs, 0, sizeof(m_programs));
     memset(m_buffers, 0, sizeof(m_buffers));
@@ -261,7 +268,7 @@ bool GlRender::Open(HWND window, int width, int height)
     static const unsigned int white = 0xFFFFFFFFu;
     std::vector<unsigned short> indices(MAX_ITEMS * 6);
     void *config = NULL;
-    int count = 0, i;
+    int count = 0, i, megabytes;
 
     Close();
     m_error = "";
@@ -302,6 +309,13 @@ bool GlRender::Open(HWND window, int width, int height)
     m_gl->glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, 1, sizeof(Vertex), (const void *)40);
     for (i = 0; i < 4; i++) m_gl->glEnableVertexAttribArray(i);
     if (m_gl->glGetError() != 0) return Fail("OpenGL ES reported an error");
+    m_textureLimit = TEXTURE_MOST;
+    megabytes = GpuMemoryFree();
+    if (megabytes >= 0) {
+        m_textureLimit = megabytes > VIDEO_MB ? (size_t)(megabytes - VIDEO_MB) * TEXTURE_BYTES_IN_MB : 0;
+        if (m_textureLimit < TEXTURE_LEAST) m_textureLimit = TEXTURE_LEAST;
+        if (m_textureLimit > TEXTURE_MOST) m_textureLimit = TEXTURE_MOST;
+    }
     return true;
 }
 
@@ -351,7 +365,7 @@ unsigned int GlRender::GetTexture(const RasterImage &image)
     start = Milliseconds();
     t.bytes = image.pixels.size() * 4;
     t.used = m_frame;
-    Shrink(t.bytes < TEXTURE_LIMIT ? TEXTURE_LIMIT - t.bytes : 0);
+    Shrink(t.bytes < m_textureLimit ? m_textureLimit - t.bytes : 0);
     m_gl->glGenTextures(1, &t.id);
     m_gl->glBindTexture(GL_TEXTURE_2D, t.id);
     m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

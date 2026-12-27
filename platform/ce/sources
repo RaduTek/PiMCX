@@ -9,10 +9,12 @@ SOURCES= \
     feedsource.cpp \
     filewriter.cpp \
     glrender.cpp \
+    gpumemory.cpp \
     graphplayer.cpp \
     lockit.cpp \
     netdevice.cpp \
     remoteinput.cpp \
     soundout.cpp \
     uiplane.cpp \
+    videoreserve.cpp \
     yuvrender.cpp

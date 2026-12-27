@@ -11,6 +11,7 @@
 #define GL_FRAME_MS     16              // while nothing moves; then the display sets the pace
 #define FAR_OFF         32              // see farPixels
 #define PARSE_MS        100             // then a frame is due, even if more data is waiting
+#define BEHIND_BYTES    (128 * 1024)
 #define STACK_BYTES     (256 * 1024)
 
 static double Milliseconds()
@@ -103,7 +104,7 @@ DWORD WINAPI DrawWorkers::ThreadProc(LPVOID param)
 }
 
 UiPlane::UiPlane()
-    : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL),
+    : m_splash(NULL), m_scene(NULL), m_threads(0), m_waiting(0), m_behind(false), m_hello(false), m_thread(NULL), m_stop(NULL), m_data(NULL),
       m_ready(NULL), m_window(NULL), m_gl(false), m_glError(""), m_compare(0), m_compared(0), m_worstAverage(0), m_lastStart(0), m_threadId(0),
       m_hdc(NULL), m_pitch(0), m_next(0), m_first(true), m_shown(false), m_wanted(true), m_videoWidth(0),
       m_videoHeight(0), m_error("")
@@ -159,6 +160,7 @@ bool UiPlane::StartThread(HANDLE ready)
     m_thread = CreateThread(NULL, STACK_BYTES, ThreadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION, &m_threadId);
     if (m_thread == NULL) return false;
     // Keyboard and network come first
+    m_behind = false;
     SetThreadPriority(m_thread, THREAD_PRIORITY_BELOW_NORMAL);
     if (ready != NULL) WaitForSingleObject(ready, INFINITE);
     return true;
@@ -249,6 +251,13 @@ void UiPlane::Receive(const BYTE *data, size_t size)
     EnterCriticalSection(&m_lock);
     m_packets.push_back(packet);
     m_waiting += size;
+    // Data comes faster than one slow processor can handle it, and what receives it goes
+    // first: without a turn the scene falls behind by seconds, and the PC gives up. Ahead
+    // of the receiver it holds up the PC instead. It cannot do this itself.
+    if (m_waiting > BEHIND_BYTES && !m_behind && m_thread != NULL) {
+        m_behind = true;
+        SetThreadPriority(m_thread, THREAD_PRIORITY_ABOVE_NORMAL);
+    }
     LeaveCriticalSection(&m_lock);
     if (m_data != NULL) SetEvent(m_data);
 }
@@ -443,10 +452,15 @@ void UiPlane::Parse()
     if (k < packets.size()) m_packets.insert(m_packets.begin(), packets.begin() + k, packets.end());
     if (!m_packets.empty()) SetEvent(m_data);
     m_waiting -= size;
+    if (m_behind && m_waiting <= BEHIND_BYTES) {
+        m_behind = false;
+        SetThreadPriority(m_thread, THREAD_PRIORITY_BELOW_NORMAL);
+    }
     m_stats.parseMs += GetTickCount() - start;
     if (longest > m_stats.longestWaitMs) m_stats.longestWaitMs = longest;
     m_stats.objects = m_splash->Objects();
     m_stats.dataBytes = m_splash->DataBytes();
+    m_stats.imageBytes = m_scene->ImageBytes();
     m_stats.messages = m_splash->Messages();
     m_stats.connected = m_splash->Connected();
     LeaveCriticalSection(&m_lock);

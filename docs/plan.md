@@ -77,7 +77,7 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   draw, about 200 draw calls per frame) and still looks smooth, because it moves slowly. Not measured at 720p, which is still the default.
 - **The program's own screens** are always drawn at 1280x720 and scaled. To follow the setting, `core/ui` has to make text and
   artwork at the real size; `Ui::Layout` only scales the places.
-- **Pi 1:** nothing has been tried there yet, neither the speed of OpenGL ES nor whether 480p helps.
+- **Pi 1:** runs, with 1080p H.264 at 25 frames/s; menus at 40-60 frames/s with little idle time left. 480p not measured yet.
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
 - Videos of an add-in on a server that needs its host name do not play, because Media Center sends only the address. Playing the

@@ -401,6 +401,9 @@ bool HttpRelay::Listener()
         sprintf(text, "http://127.0.0.1:%d/medium", (int)ntohs(a.sin_port));
         m_local = string(text) + m_kind->extension;
         m_thread = CreateThread(NULL, 0, ListenProc, this, 0, NULL);
+        // CE's streaming filter asks for data in a loop without a pause, above normal priority. With
+        // one processor nobody else gets a turn until we answer (Pi 1: the whole system stood still)
+        if (m_thread != NULL) SetThreadPriority(m_thread, THREAD_PRIORITY_HIGHEST);
     }
     if (m_thread != NULL) return true;
     Log("ERROR no local port (%d)", WSAGetLastError());
@@ -473,6 +476,7 @@ void HttpRelay::Listen()
         client->s = s;
         client->done = false;
         client->thread = CreateThread(NULL, 0, ClientProc, client, CREATE_SUSPENDED, NULL);
+        if (client->thread != NULL) SetThreadPriority(client->thread, THREAD_PRIORITY_HIGHEST);
         if (client->thread == NULL) {
             closesocket(s);
             delete client;

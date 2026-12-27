@@ -45,13 +45,21 @@ that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can sh
 |---|---|
 | `-pair` | Pairs again although a PC is known |
 | `-record` | As `Record=1` in `pimcx.ini`, this time |
-| `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends |
+| `-replay [file]` | Shows a recording (default: `pimcx.splash`) without the PC, at its own pace, logs the frame times and ends. `Width` and `Height` have to be those of the recording: the data holds places on the screen, so another size does not scale it |
 | `-software` | As `OpenGL=0` in `pimcx.ini`, this time. Options go before `-replay` |
 | `-compare` | Draws once a second in software, too, logs how much the pictures differ, and saves the most different ones as `compare-gl.bmp` and `compare-software.bmp` (pictures of your library: keep them private) |
 | `-quit` | Ends the running program. Exit code 0: gone, 1: ended by force, 2: still there. After a session this takes 6 s |
 
 The user interface is drawn with OpenGL ES (`platform/ce/glrender`), which needs CEonPi's `libEGL.dll` with
 `EglSetWindowOptions` and `libGLESv2.dll` (`BSP_GLES`). Without them it is drawn in software, at up to 30 frames a second instead of 60.
+
+Memory on a Pi 1 (256 MB) is only just enough for the menus and a 1080p video together:
+
+- The decoder needs 40 MB of Windows CE's memory, in pieces of 3 MB. Scrolling through pictures scatters the free
+  memory, so the program takes these blocks when it starts and lends them to each video (`platform/ce/videoreserve`;
+  log: `memory for videos: 21 of 21 blocks`). Fewer than 21: the memory was scattered before, restart the Pi.
+- The decoder needs 23 MB of the VideoCore's memory. Without them the firmware's media service hangs until the next
+  restart. The textures leave 32 MB free (`platform/ce/glrender.cpp`).
 
 **Volume and mute** keys change CE's system volume, in 20 steps, and show it at the top right as Media Center does, also above videos
 (`volume.cpp`, `core/osd`). The level is kept in the registry (`HKCU\ControlPanel\Volume`), mute is not; the image in `os/` starts with the highest. If CEonPi's
@@ -102,7 +110,8 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 | `draw calls per frame` | OpenGL ES: also images sent to the GPU, and what it holds (32 MB at most) |
 | `keys:` | Time from a key press to the next scene data; a lower limit, because that data can have another reason |
 | `main thread: held up` | Longest time (from 100 ms) that the thread with the RDP control did not handle messages |
-| `load:` | Idle time of each processor and use by this program's threads (from 2 %) since the last such line |
+| (`pimcx-old.log`) | The log of the run before, kept once |
+| `load:` | Idle time of each processor and use by this program's threads (from 2 %) since the last such line; free memory of Windows CE and of the VideoCore ("GPU") |
 | `UI data` | Time spent on received data, and how long it had to wait at most |
 | `focus:` | Which window has the keyboard, when it changes. It has to be one of the RDP control |
 | `splash: not drawn` | A message that `core/scene` does not support |

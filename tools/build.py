@@ -131,7 +131,7 @@ def build(board, rebuild=False):
         return None
     exe = os.path.join(out, "pimcx.exe")
     objects = [os.path.join(out, os.path.splitext(os.path.basename(s[0]))[0] + ".obj") for s in sources]
-    r = subprocess.run([os.path.join(BIN, "link.exe")] + LFLAGS + options + ["/OUT:" + exe, "/PDB:" + exe[:-3] + "pdb"] +
+    r = subprocess.run([os.path.join(BIN, "link.exe")] + LFLAGS + options + ["/OUT:" + exe, "/PDB:" + exe[:-3] + "pdb", "/MAP:" + exe[:-3] + "map"] +
                        libs + objects, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode != 0:
         print(r.stdout.decode("mbcs", "replace"))

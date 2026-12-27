@@ -55,21 +55,29 @@ typedef struct {
 } PRESS;
 
 static std::vector<PRESS> s_presses;        // in this order
+static BOOL s_fSending;
 
 // SendKeys fails now and then with E_FAIL, before it has sent anything: the
 // control still has input of its own to send. Then it is tried again.
+//
+// It handles messages while it waits, so the timer or another button can get here again.
+// Those must leave the queue alone: the call that is under way sees to the new buttons.
 void InputSendPresses(void)
 {
     HRESULT hr;
     DWORD waited;
+    PRESS p;
 
+    if (s_fSending) return;
+    s_fSending = TRUE;
     while (!s_presses.empty()) {
-        PRESS &p = s_presses.front();
-        p.tries++;
+        s_presses.front().tries++;
+        p = s_presses.front();
         hr = SessionIsConnected() ? PressButton(p.button) : E_ABORT;
         waited = GetTickCount() - p.tick;
         if (hr == E_FAIL && waited < PRESS_GIVE_UP_MS) {
             SetTimer(g_hMain, TIMER_PRESS, PRESS_RETRY_MS, NULL);
+            s_fSending = FALSE;
             return;
         }
         if (FAILED(hr)) Log("ERROR remote: %s: SendKeys hr=0x%08lX after %d tries", p.button->name, hr, p.tries);
@@ -78,6 +86,7 @@ void InputSendPresses(void)
         s_presses.erase(s_presses.begin());
     }
     KillTimer(g_hMain, TIMER_PRESS);
+    s_fSending = FALSE;
 }
 
 static void QueuePress(const RemoteButton *button, BOOL fQuiet)

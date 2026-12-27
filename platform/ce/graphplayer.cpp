@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include "videoreserve.h"
 
 using std::string;
 
@@ -204,6 +205,7 @@ void GraphPlayer::Run()
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     MSG msg;
     bool ok = false;
+    int blocks;
 
     if (FAILED(hr)) Log("ERROR no COM (0x%08lX)", hr);
     else if (m_rtsp) ok = m_feed.Open(m_url, this) && !m_end && BuildFeed();
@@ -222,6 +224,8 @@ void GraphPlayer::Run()
     Release();
     m_feedSource.Release();
     m_feed.Close();
+    blocks = VideoReserveTake();
+    if (blocks > 0 && blocks < VideoReserveSize()) Log("memory for the next video: only %d of %d blocks", blocks, VideoReserveSize());
     // The window of a video renderer can leave WM_QUIT behind
     while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) if (msg.message != WM_QUIT) DispatchMessage(&msg);
     if (SUCCEEDED(hr)) CoUninitialize();
@@ -323,6 +327,7 @@ bool GraphPlayer::Finish()
         m_height = m_yuv.Height();
     }
     m_codedWidth = m_width;
+    if (m_width > 0) VideoReserveGive();    // the decoder takes its buffers with Pause
     if (m_rtsp) {
         m_duration = m_feed.DurationMs();
         m_speeds = m_feed.Speeds();
