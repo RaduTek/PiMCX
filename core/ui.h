@@ -5,7 +5,8 @@
 // ui.h - the program's own screens: pages with lists, buttons, check boxes and text, for
 // a remote control. Makes the same item list as core/scene, for the same renderers.
 //
-// The screen is 1280x720. Text comes from the platform (UiText). One thread.
+// Places and sizes are those of a screen of 1280x720; Layout can make it larger, and SetScale
+// gives text and artwork the pixels for that. Text comes from the platform (UiText). One thread.
 //
 #ifndef PIMCX_UI_H
 #define PIMCX_UI_H
@@ -136,6 +137,8 @@ public:
     bool Tick(unsigned long ms);
     // As in Scene
     bool Layout(int width, int height);
+    // Pixels of text and artwork per unit, 1 at first: height of the picture / UI_HEIGHT makes them sharp there
+    void SetScale(float scale);
     void SetOverlay(RasterOverlay *overlay) { m_overlay = overlay; }    // asked for every picture; NULL: none
     const std::vector<RasterItem> &ItemList() const { return m_items; }
     unsigned long Background() const { return 0xFF000000u; }
@@ -167,12 +170,14 @@ private:
     bool KeyInTabs(UiKey key);                          // false: as on other pages
     void StartFocus(bool jump);
     RasterImage *GetText(const std::string &text, int size, bool bold, int width);
+    RasterImage *GetPixels(const std::string &text, int size, bool bold, int width);    // without the scale
+    float Units(int pixels) const { return pixels / m_scale; }
     int TextHeight(const std::string &text, int size, bool bold, int width);
     RasterImage *Art(UiArtId id);
 
     // All drawing is moved by m_dx, m_dy, scaled by m_zoom around the top centre of the column, and faded by m_alpha
     void Put(RasterImage *image, float x, float y, float w, float h, unsigned long color, float alpha);
-    void PutPart(RasterImage *image, float x, float y, float w, float h, float sx, float sy, float sw, float sh, float alpha);
+    void PutPart(RasterImage *image, float x, float y, float w, float h, float sx, float sy, float sw, float sh, float alpha);    // s: pixels of the image
     void PutFrame(UiArtId id, int corner, float x, float y, float w, float h, float alpha);
     void PutText(const std::string &text, int size, bool bold, int width, float x, float y, float height,
         int align, unsigned long color, float alpha);
@@ -217,7 +222,7 @@ private:
     RasterRect m_focusFrom, m_focusTo;
     unsigned long m_tabFocusStart;
     float m_tabFocusFrom, m_tabFocusTo;
-    float m_alpha, m_dx, m_dy, m_zoom;
+    float m_alpha, m_dx, m_dy, m_zoom, m_scale;
     std::vector<RasterItem> m_items, m_last;
 };
 

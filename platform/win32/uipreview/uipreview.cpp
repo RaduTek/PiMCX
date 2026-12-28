@@ -5,6 +5,7 @@
 // uipreview.cpp - shows core/ui on the PC, with example pages
 //
 // uipreview                 in a window: arrow keys, Enter, Backspace, Esc; 1-6: page
+// uipreview -1080 ...       any of the others but -splash with the pixels of 1920 x 1080
 // uipreview -splash file    makes the boot picture of os/PiMCX: the logo where the start screen has it, on black
 // uipreview -save folder    saves a picture (.bmp) of every page, and of a page and the light on their way
 //
@@ -16,12 +17,13 @@
 #include "../../shared/gditext.h"
 #include "example.h"
 
-static std::vector<unsigned int> s_pixels(UI_WIDTH * UI_HEIGHT);
+static int s_width = UI_WIDTH, s_height = UI_HEIGHT;
+static std::vector<unsigned int> s_pixels;
 
 static void Draw(Ui *ui)
 {
-    RasterFrame frame = { &s_pixels[0], UI_WIDTH, UI_HEIGHT, UI_WIDTH };
-    RasterRect all(0, 0, UI_WIDTH, UI_HEIGHT);
+    RasterFrame frame = { &s_pixels[0], s_width, s_height, s_width };
+    RasterRect all(0, 0, s_width, s_height);
     RasterScratch scratch;
     size_t i;
 
@@ -35,11 +37,11 @@ static BITMAPINFOHEADER Header(void)
 
     memset(&h, 0, sizeof(h));
     h.biSize = sizeof(h);
-    h.biWidth = UI_WIDTH;
-    h.biHeight = -UI_HEIGHT;
+    h.biWidth = s_width;
+    h.biHeight = -s_height;
     h.biPlanes = 1;
     h.biBitCount = 32;
-    h.biSizeImage = UI_WIDTH * UI_HEIGHT * 4;
+    h.biSizeImage = s_width * s_height * 4;
     return h;
 }
 
@@ -51,7 +53,7 @@ static bool SavePicture(Ui *ui, const char *folder, const char *name)
     FILE *f;
     bool ok;
 
-    ui->Layout(UI_WIDTH, UI_HEIGHT);
+    ui->Layout(s_width, s_height);
     Draw(ui);
     memset(&file, 0, sizeof(file));
     file.bfType = 0x4D42;
@@ -101,6 +103,7 @@ static int Save(const char *folder)
     bool ok = true;
 
     CreateDirectoryA(folder, NULL);
+    flow.ui.SetScale((float)s_height / UI_HEIGHT);
     flow.Tick(now);
     device.Do(DO_PAIR);
     flow.Event(EVENT_START, "", 0);
@@ -197,7 +200,7 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         s_device->Tick(s_flow, GetTickCount());
         s_flow->Tick(GetTickCount());
         if (s_device->exit) DestroyWindow(hWnd);
-        else if (s_flow->ui.Layout(UI_WIDTH, UI_HEIGHT)) {
+        else if (s_flow->ui.Layout(s_width, s_height)) {
             Draw(&s_flow->ui);
             InvalidateRect(hWnd, NULL, FALSE);
         }
@@ -236,7 +239,7 @@ static LRESULT CALLBACK Proc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         GetClientRect(hWnd, &rc);
         info.bmiHeader = Header();
         SetStretchBltMode(ps.hdc, HALFTONE);
-        StretchDIBits(ps.hdc, 0, 0, rc.right, rc.bottom, 0, 0, UI_WIDTH, UI_HEIGHT, &s_pixels[0], &info, DIB_RGB_COLORS, SRCCOPY);
+        StretchDIBits(ps.hdc, 0, 0, rc.right, rc.bottom, 0, 0, s_width, s_height, &s_pixels[0], &info, DIB_RGB_COLORS, SRCCOPY);
         EndPaint(hWnd, &ps);
         return 0;
     case WM_DESTROY:
@@ -252,10 +255,20 @@ int main(int argc, char **argv)
     ExampleDevice device;
     SetupFlow flow(&text, &device);
     WNDCLASSA wc;
-    RECT rc = { 0, 0, UI_WIDTH, UI_HEIGHT };
+    RECT rc = { 0, 0, 0, 0 };
     HWND hWnd;
     MSG msg;
 
+    if (argc > 1 && strcmp(argv[1], "-1080") == 0) {
+        s_width = 1920;
+        s_height = 1080;
+        argc--;
+        argv++;
+    }
+    s_pixels.resize(s_width * s_height);
+    rc.right = s_width;
+    rc.bottom = s_height;
+    flow.ui.SetScale((float)s_height / UI_HEIGHT);
     if (argc == 3 && strcmp(argv[1], "-save") == 0) return Save(argv[2]);
     if (argc == 3 && strcmp(argv[1], "-splash") == 0) return SaveSplash(argv[2]);
     s_flow = &flow;

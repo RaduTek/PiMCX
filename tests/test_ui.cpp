@@ -8,6 +8,8 @@
 #include "../core/ui.h"
 
 static int s_failed, s_images;
+static float s_scale = 1;                              // every test runs with 1 and 1.5
+static int Pixels(int units) { return (int)(units * s_scale + 0.5f); }
 
 #define CHECK(x) \
     do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); s_failed++; } } while (0)
@@ -60,6 +62,7 @@ static void TestFocus(void)
     Ui ui(&text);
     UiPage p = List();
 
+    ui.SetScale(s_scale);
     ui.Show(p, 0);
     CHECK(ui.Focus() == 1);                             // not the text
     CHECK(ui.Key(UI_KEY_UP) == UI_NOTHING && ui.Focus() == 0);      // the tabs
@@ -90,11 +93,12 @@ static void TestDisabled(void)
     Ui ui(&text);
     UiPage p(UI_WIZARD, "Setup", "Heading");
 
+    ui.SetScale(s_scale);
     p.AddBody("only text");
     ui.Show(p, 0);
     CHECK(ui.Focus() == 0 && ui.Key(UI_KEY_ENTER) == UI_NOTHING);
     ui.Key(UI_KEY_DOWN);
-    CHECK(ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
     p.AddCommand(1, "Back");
     p.AddCommand(2, "Next", false);
     p.AddCommand(3, "Cancel");
@@ -112,6 +116,7 @@ static void TestOptions(void)
     TestText text;
     Ui ui(&text);
 
+    ui.SetScale(s_scale);
     ui.Show(Options(), 0);
     CHECK(ui.Focus() == 20);
     CHECK(ui.Key(UI_KEY_ENTER) == UI_NOTHING);          // is chosen already
@@ -133,6 +138,7 @@ static void TestDialog(void)
     Ui ui(&text);
     UiPage d(UI_DIALOG, "", "QUESTION");
 
+    ui.SetScale(s_scale);
     d.AddBody("Really?");
     d.AddCommand(30, "Yes");
     d.AddCommand(31, "No");
@@ -159,23 +165,24 @@ static void TestMotion(void)
     UiPage busy(UI_WIZARD, "Setup", "Busy");
     int images;
 
+    ui.SetScale(s_scale);
     ui.Show(List(), 0);
     CHECK(!ui.Tick(5000));
-    CHECK(ui.Layout(UI_WIDTH, UI_HEIGHT));
-    CHECK(!ui.Tick(5016) && !ui.Layout(UI_WIDTH, UI_HEIGHT));       // nothing to draw
+    CHECK(ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
+    CHECK(!ui.Tick(5016) && !ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));       // nothing to draw
     ui.Key(UI_KEY_DOWN);
-    CHECK(ui.Tick(5032) && ui.Layout(UI_WIDTH, UI_HEIGHT));
-    CHECK(!ui.Tick(6000) && ui.Layout(UI_WIDTH, UI_HEIGHT));        // the last position
-    CHECK(!ui.Tick(6016) && !ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(5032) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
+    CHECK(!ui.Tick(6000) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));        // the last position
+    CHECK(!ui.Tick(6016) && !ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
     images = s_images;
     ui.Key(UI_KEY_UP);
     ui.Tick(7000);
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     CHECK(s_images == images + 1);                      // text is rendered once; new is the number of the focus
     ui.Show(Options(), 1);
-    CHECK(ui.Tick(7100) && ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(7100) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
     CHECK(!ui.Tick(8000));
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     // Over the end of the clock
     ui.Tick(0xFFFFFFF0u);
     ui.Show(List(), -1);
@@ -183,8 +190,8 @@ static void TestMotion(void)
     CHECK(!ui.Tick(0x400));
     busy.AddBusy("wait");
     ui.Show(busy, 1);
-    CHECK(ui.Tick(0x2000) && ui.Layout(UI_WIDTH, UI_HEIGHT));
-    CHECK(ui.Tick(0x2010) && ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(0x2000) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
+    CHECK(ui.Tick(0x2010) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
 }
 
 static void TestTabs(void)
@@ -194,6 +201,7 @@ static void TestTabs(void)
     UiPage p(UI_TABS, "settings", ""), d(UI_DIALOG, "", "QUESTION");
     int i;
 
+    ui.SetScale(s_scale);
     p.AddTab(1, "first");
     for (i = 0; i < 20; i++) p.AddItem(100 + i, "item");
     p.AddTab(2, "second");
@@ -215,13 +223,13 @@ static void TestTabs(void)
         bool seen = false;
         ui.Key(UI_KEY_DOWN);
         ui.Tick(1000 + i * 1000);
-        ui.Layout(UI_WIDTH, UI_HEIGHT);
+        ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
         CHECK(ui.Focus() == 101 + i);
         // The light: the only image that is as wide as the column in the middle
         for (k = 0; k < ui.ItemList().size(); k++) {
             const RasterItem &item = ui.ItemList()[k];
-            if (item.image != NULL && item.image->height == 46 && item.bounds.right - item.bounds.left > 600)
-                seen = item.bounds.top >= 200 && item.bounds.bottom <= 650;
+            if (item.image != NULL && item.image->height == Pixels(46) && item.bounds.right - item.bounds.left > Pixels(600))
+                seen = item.bounds.top >= Pixels(200) && item.bounds.bottom <= Pixels(650);
         }
         CHECK(seen);
     }
@@ -255,8 +263,8 @@ static void TestTabs(void)
     ui.Key(UI_KEY_LEFT);
     CHECK(ui.Page().tab == 2);
     ui.Tick(50000);
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
-    CHECK(!ui.Tick(50016) && !ui.Layout(UI_WIDTH, UI_HEIGHT));
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
+    CHECK(!ui.Tick(50016) && !ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
 }
 
 // Of the light behind the focus, by its image: how wide it is; 0: not there
@@ -267,7 +275,7 @@ static int Glass(const Ui &ui)
 
     for (i = 0; i < ui.ItemList().size(); i++) {
         const RasterItem &item = ui.ItemList()[i];
-        if (item.image == NULL || item.image->width != 320 || item.image->height != 46) continue;
+        if (item.image == NULL || item.image->width != Pixels(320) || item.image->height != Pixels(46)) continue;
         if (item.bounds.left < left) left = item.bounds.left;
         if (item.bounds.right > right) right = item.bounds.right;
     }
@@ -281,23 +289,24 @@ static void TestStepBack(void)
     Ui ui(&text);
     int full, part;
 
+    ui.SetScale(s_scale);
     ui.Show(List(), 0);
     ui.Tick(1000);
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     full = Glass(ui);
-    CHECK(full > 600);
+    CHECK(full > Pixels(600));
     ui.Key(UI_KEY_UP);
-    CHECK(ui.Tick(1060) && ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(1060) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
     part = Glass(ui);
     CHECK(part > 0 && part < full);
     // Turns around on its way, from where it is
     ui.Key(UI_KEY_DOWN);
-    CHECK(ui.Tick(1061) && ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(1061) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
     CHECK(Glass(ui) >= part - 1 && Glass(ui) < full);
-    CHECK(!ui.Tick(2000) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Glass(ui) == full);
+    CHECK(!ui.Tick(2000) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Glass(ui) == full);
     ui.Key(UI_KEY_UP);
-    CHECK(!ui.Tick(3000) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Glass(ui) == 0);
-    CHECK(!ui.Tick(3016) && !ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(!ui.Tick(3000) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Glass(ui) == 0);
+    CHECK(!ui.Tick(3016) && !ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
 }
 
 // Whether the light that crosses a choice is there, and where
@@ -325,29 +334,30 @@ static void TestLight(void)
     RasterRect first, r;
     unsigned long t;
 
+    ui.SetScale(s_scale);
     d.AddCommand(30, "Yes");
     ui.Show(List(), 0);
     ui.Tick(1000);
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     CHECK(!Light(ui, &r));
     CHECK(ui.Key(UI_KEY_ENTER) == 1);
     // Crosses the row, never outside of it, and ends
     for (t = 1040; t < 1330; t += 40) {
         const UiElement &e = ui.Page().elements[1];
-        CHECK(ui.Tick(t) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Light(ui, &r));
-        CHECK(r.left >= e.x && r.right <= e.x + e.width && r.top >= e.y && r.bottom <= e.y + e.height);
+        CHECK(ui.Tick(t) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Light(ui, &r));
+        CHECK(r.left >= Pixels(e.x) && r.right <= Pixels(e.x + e.width) && r.top >= Pixels(e.y) && r.bottom <= Pixels(e.y + e.height));
         if (t == 1040) first = r;
     }
     CHECK(r.right > first.right);
     CHECK(!ui.Tick(2000));
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     CHECK(!Light(ui, &r));
     // The next page waits for it, but has the keys at once
     ui.Key(UI_KEY_ENTER);
     ui.Show(Options(), 1);
     CHECK(ui.Focus() == 20);
-    CHECK(ui.Tick(2100) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Light(ui, &first));
-    CHECK(ui.Tick(2150) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Light(ui, &r) && r.right > first.right);
+    CHECK(ui.Tick(2100) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Light(ui, &first));
+    CHECK(ui.Tick(2150) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Light(ui, &r) && r.right > first.right);
     CHECK(ui.Tick(2400));
     CHECK(!ui.Tick(2600));
     // A dialog fades after its choice
@@ -356,10 +366,10 @@ static void TestLight(void)
     ui.Key(UI_KEY_ENTER);
     ui.CloseDialog();
     CHECK(!ui.DialogOpen() && ui.Focus() == 20);
-    CHECK(ui.Tick(3100) && ui.Layout(UI_WIDTH, UI_HEIGHT) && Light(ui, &r));
+    CHECK(ui.Tick(3100) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && Light(ui, &r));
     CHECK(!ui.Tick(3500));
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
-    CHECK(!ui.Tick(3516) && !ui.Layout(UI_WIDTH, UI_HEIGHT));
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
+    CHECK(!ui.Tick(3516) && !ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
 }
 
 // Everything stays on the screen, in any size
@@ -370,14 +380,15 @@ static bool Measure(const UiPage &page, int ms, int *front, int *length)
     Ui ui(&text);
     RasterRect r;
 
+    ui.SetScale(s_scale);
     ui.Show(page, 0);
     ui.Tick(1000);
     ui.Key(UI_KEY_ENTER);
     ui.Tick(1000 + ms);
-    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT));
     if (!Light(ui, &r)) return false;
-    *front = r.right - ui.Page().elements[0].x;
-    *length = r.right - r.left;
+    *front = (int)(r.right / s_scale) - ui.Page().elements[0].x;
+    *length = (int)((r.right - r.left) / s_scale);
     return true;
 }
 
@@ -405,6 +416,7 @@ static void TestLightShape(void)
     RasterRect r;
     int x, y;
 
+    ui.SetScale(s_scale);
     for (y = 0; y < UIART_MARK; y++) for (x = 0; x < UIART_MARK; x++) {
         float dx = x + 0.5f - UIART_MARK / 2, dy = y + 0.5f - UIART_MARK / 2;
         unsigned int in = round->pixels[y * UIART_MARK + x] >> 24;
@@ -418,8 +430,8 @@ static void TestLightShape(void)
     ui.Show(Options(), 0);
     ui.Tick(1000);
     ui.Key(UI_KEY_ENTER);
-    CHECK(ui.Tick(1100) && ui.Layout(UI_WIDTH, UI_HEIGHT) && !Light(ui, &r));
-    CHECK(!ui.Tick(1200) && ui.Layout(UI_WIDTH, UI_HEIGHT));
+    CHECK(ui.Tick(1100) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)) && !Light(ui, &r));
+    CHECK(!ui.Tick(1200) && ui.Layout(Pixels(UI_WIDTH), Pixels(UI_HEIGHT)));
 }
 
 static void Enter(Ui *ui, const char *text)
@@ -433,6 +445,7 @@ static void TestAddress(void)
     Ui ui(&text);
     UiPage p(UI_WIZARD, "Network", "IP");
 
+    ui.SetScale(s_scale);
     p.AddField(1, "Address", "10.0.0.7", UI_ADDRESS, 15);
     p.AddField(2, "Mask", "", UI_ADDRESS, 15);
     p.AddField(3, "Off", "1.2.3.4", UI_ADDRESS, 15, false);
@@ -469,6 +482,7 @@ static void TestKeyboard(void)
     UiPage p(UI_WIZARD, "Wi-Fi", "Password");
     size_t i;
 
+    ui.SetScale(s_scale);
     p.AddField(1, "", "", UI_SECRET, 5);
     p.AddKeyboard();
     p.AddCheck(2, "show", false);
@@ -526,6 +540,7 @@ static void TestPlaces(void)
     size_t i;
     int k;
 
+    ui.SetScale(s_scale);
     for (k = 0; k < 2; k++) {
         ui.Show(k == 0 ? List() : Options(), 0);
         for (i = 0; i < ui.Page().elements.size(); i++) {
@@ -540,7 +555,44 @@ static void TestPlaces(void)
     CHECK(i == pixels.size());                          // the background covers all of it
 }
 
-int main(void)
+// Text and frames have the pixels of a larger picture
+static void TestScale(void)
+{
+    TestText text;
+    Ui ui(&text);
+    size_t i, k;
+    int words = 0, parts = 0, joined = 0;
+
+    ui.Show(Options(), 0);
+    ui.Tick(1000);
+    ui.Layout(1920, 1080);                              // made for the other scale before
+    ui.SetScale(1.5f);
+    CHECK(ui.Focus() == 20);
+    ui.Layout(1920, 1080);
+    for (i = 0; i < ui.ItemList().size(); i++) {
+        const RasterItem &a = ui.ItemList()[i];
+        if (a.image == NULL) continue;
+        if (a.image->pixels[0] == 0xFFFFFFFFu) {        // of TestText
+            CHECK(a.matrix.a * a.width > a.srcWidth - 0.01f && a.matrix.a * a.width < a.srcWidth + 0.01f);
+            CHECK(a.matrix.d * a.height > a.srcHeight - 0.01f && a.matrix.d * a.height < a.srcHeight + 0.01f);
+            words++;
+        }
+        if (a.image->width != 96 || a.image->height != 69) continue;
+        parts++;                                        // of an outline: the next one begins where this one ends
+        for (k = 0; k < ui.ItemList().size(); k++) {
+            const RasterItem &b = ui.ItemList()[k];
+            if (b.image == a.image && b.srcX == a.srcX + a.srcWidth && b.srcY == a.srcY && b.bounds.top == a.bounds.top &&
+                b.bounds.left == a.bounds.right) joined++;
+        }
+    }
+    CHECK(words >= 6 && parts == 18 && joined == 12);
+    // And back
+    ui.SetScale(1);
+    ui.Layout(UI_WIDTH, UI_HEIGHT);
+    for (i = 0; i < ui.ItemList().size(); i++) CHECK(ui.ItemList()[i].image == NULL || ui.ItemList()[i].image->width != 96);
+}
+
+static void TestAll(void)
 {
     TestFocus();
     TestDisabled();
@@ -555,6 +607,14 @@ int main(void)
     TestLightShape();
     TestAddress();
     TestKeyboard();
+}
+
+int main(void)
+{
+    TestAll();
+    s_scale = 1.5f;
+    TestAll();
+    TestScale();
     if (s_failed == 0) printf("ui: all tests passed\n");
     return s_failed != 0;
 }

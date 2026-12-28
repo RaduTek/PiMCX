@@ -29,6 +29,9 @@ The program starts with its logo and what it is doing: waiting for the network, 
 cancels). Without **connect at the start**, after Back and when Media Center was closed, the same screen has the buttons Connect and
 Settings. Pairing, and connecting after a failure, use the pages of the setup.
 
+All of these screens are drawn with the pixels of 1920 x 1080 if the screen has as many, otherwise, and without OpenGL ES, with
+those of 1280 x 720. Places in `core/ui` are always those of 1280 x 720.
+
 The setup screens (`core/setupflow`, drawn by `setupui.cpp`) are used with the arrows, OK and Back. They stay until Media Center says
 that it is ready (`ShellIsActive`), for 3 minutes at most: before that it can show pages that do not react. In the settings:
 - **extender**: connect, whether to do that at the start, replace the PC with another one (there is only one; the old one stays until the new one has accepted the key),
@@ -99,7 +102,9 @@ pictures from the library included: keep it private. `platform\win32\splashdump`
 |---|---|
 | `pair: ...` | Pairing: requests of the PC, `*** PAIRED`, `*** CREDENTIALS received`. Never the setup key |
 | `new credentials, for another attempt` | They came while connecting with the stored ones; used if those fail |
-| `setup screens shown after` | From the start, or the end of a session, to the first picture |
+| `setup screens shown after` | From the start, or the end of a session, to the first picture, and its size |
+| `setup screens: not in 1080p` | OpenGL ES refused that, and why; 1280 x 720 is tried next |
+| `setup screens: ... frames/s` | When they are left: pace and time to draw while something moved, without waiting for the display |
 | `the setup screens are drawn in software` | Without OpenGL ES, a few pictures a second, and why |
 | `network: IP settings in use` | They have been changed in the setup screens; `the network has changed` follows |
 | `new credentials before the PC has answered` | It may have another address now: connects again at once |

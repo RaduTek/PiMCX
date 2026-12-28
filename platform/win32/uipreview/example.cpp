@@ -64,6 +64,7 @@ ExampleDevice::ExampleDevice() : answers(false), inSession(false), exit(false), 
 {
     m_settings.output = SOUND_AUTOMATIC;
     m_settings.menuSounds = m_settings.autoConnect = m_settings.graphics = true;
+    m_settings.skipKeys = false;
     m_settings.lines = 720;
 }
 

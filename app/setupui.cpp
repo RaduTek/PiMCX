@@ -18,6 +18,8 @@
 
 #define IDLE_MS         500                 // for what changes by itself: SetupFlow::Tick
 #define SOFTWARE_MS     150                 // between pictures
+#define SHARP_WIDTH     1920                // with OpenGL ES, if the screen has as much; otherwise UI_WIDTH, UI_HEIGHT
+#define SHARP_HEIGHT    1080
 #define AUDIO_KEY       L"Drivers\\BuiltIn\\VcAudio"     // CEonPi's driver reads it for every sound
 #define AUDIO_VALUE     L"Destination"      // 0 automatic, 1 jack, 2 HDMI
 
@@ -162,6 +164,50 @@ private:
     RasterScratch m_scratch;
 };
 
+// While something moves
+struct Pace
+{
+    DWORD frames, drawMs, worstMs, betweenMs, last;
+
+    void Reset() { memset(this, 0, sizeof(*this)); }
+    void Add(DWORD start, DWORD drawn, bool moves)
+    {
+        if (last != 0) {
+            frames++;
+            drawMs += drawn - start;
+            if (drawn - start > worstMs) worstMs = drawn - start;
+            betweenMs += start - last;
+        }
+        last = moves ? start : 0;
+    }
+    void Print()
+    {
+        char text[96];
+        if (frames == 0 || betweenMs == 0) return;
+        sprintf(text, "%.1f frames/s while something moves, %.1f ms to draw, at most %lu", frames * 1000.0 / betweenMs, (double)drawMs / frames, worstMs);
+        LogPost("setup screens: ", text);
+    }
+};
+
+static bool OpenGl(GlRender *render, Ui *ui, int *width, int *height)
+{
+    bool open = false;
+
+    *width = SHARP_WIDTH;
+    *height = SHARP_HEIGHT;
+    if (g_settings.opengl && GetSystemMetrics(SM_CXSCREEN) >= *width && GetSystemMetrics(SM_CYSCREEN) >= *height) {
+        open = render->Open(s_hWindow, *width, *height);
+        if (!open) LogPost("setup screens: not in 1080p: ", render->Error());
+    }
+    if (!open) {
+        *width = UI_WIDTH;
+        *height = UI_HEIGHT;
+        open = g_settings.opengl && render->Open(s_hWindow, *width, *height);
+    }
+    ui->SetScale((float)*height / UI_HEIGHT);
+    return open;
+}
+
 static void Handle(SetupFlow *flow)
 {
     std::vector<Item> items;
@@ -188,8 +234,11 @@ static DWORD WINAPI SetupThread(LPVOID)
     RasterOverlay *osd = OsdNew();
     HANDLE events[2];
     bool open = false, gl = false, moves = false, again = false;
-    DWORD opened = 0;
+    DWORD opened = 0, start, drawn;
+    int width = UI_WIDTH, height = UI_HEIGHT;
+    Pace pace;
 
+    pace.Reset();
     flow.ui.SetOverlay(osd);
     events[0] = s_hEnd;
     events[1] = s_hItem;
@@ -197,12 +246,15 @@ static DWORD WINAPI SetupThread(LPVOID)
         // While something moves, Present sets the pace
         if (WaitForMultipleObjects(2, events, FALSE, !open ? INFINITE : !moves ? IDLE_MS : gl ? 0 : SOFTWARE_MS) == WAIT_OBJECT_0) break;
         if (s_fShow != (open ? TRUE : FALSE)) {
-            if (open) render.Close();
-            else {
-                gl = g_settings.opengl && render.Open(s_hWindow, UI_WIDTH, UI_HEIGHT);
+            if (open) {
+                render.Close();
+                pace.Print();
+                pace.Reset();
+            } else {
+                opened = GetTickCount();
+                gl = OpenGl(&render, &flow.ui, &width, &height);
                 if (!gl) LogPost("the setup screens are drawn in software", g_settings.opengl ? std::string(": ") + render.Error() : std::string());
                 again = true;
-                opened = GetTickCount();
             }
             open = !open;
             if (!open) SetEvent(s_hHidden);
@@ -211,16 +263,22 @@ static DWORD WINAPI SetupThread(LPVOID)
         Handle(&flow);
         moves = flow.Tick(GetTickCount()) || OsdMoves();
         if (!open) continue;
-        if (flow.ui.Layout(UI_WIDTH, UI_HEIGHT) || again) {
+        start = GetTickCount();
+        if (flow.ui.Layout(width, height) || again) {
             if (gl) {
                 render.Draw(flow.ui.ItemList(), flow.ui.Background());
+                drawn = GetTickCount();
                 render.Present();
             }
-            else software.Draw(s_hWindow, flow.ui);
+            else {
+                software.Draw(s_hWindow, flow.ui);
+                drawn = GetTickCount();
+            }
+            pace.Add(start, drawn, moves);
             again = false;
             if (opened != 0) {
-                char ms[32];
-                sprintf(ms, "%lu ms", GetTickCount() - opened);
+                char ms[48];
+                sprintf(ms, "%lu ms, %d x %d", GetTickCount() - opened, width, height);
                 LogPost("setup screens shown after ", ms);
                 opened = 0;
             }

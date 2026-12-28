@@ -206,7 +206,7 @@ Ui::Ui(UiText *text)
     : m_text(text), m_overlay(NULL), m_direction(0), m_dialogOpen(false), m_now(0), m_pageStart(0), m_dialogStart(0), m_focusStart(0),
       m_tabStart(0), m_scrollStart(0), m_gleamStart(0), m_gleamOn(NULL), m_gleamKind(UI_ITEM), m_fresh(true), m_dialogLeaves(false), m_ticked(false), m_pageMoves(false), m_dialogMoves(false), m_focusMoves(false),
       m_tabMoves(false), m_scrollMoves(false), m_oldTab(0), m_tabDirection(0), m_scrollFrom(0), m_scrollTo(0), m_oldScroll(0),
-      m_tabFocusStart(0), m_tabFocusFrom(0), m_tabFocusTo(0), m_alpha(1), m_dx(0), m_dy(0), m_zoom(1)
+      m_tabFocusStart(0), m_tabFocusFrom(0), m_tabFocusTo(0), m_alpha(1), m_dx(0), m_dy(0), m_zoom(1), m_scale(1)
 {
     int i;
 
@@ -786,11 +786,37 @@ void Ui::Arrange(UiPage *page)
 
 RasterImage *Ui::Art(UiArtId id)
 {
-    if (m_art[id] == NULL) m_art[id] = UiArtMake(id);
+    if (m_art[id] == NULL) m_art[id] = UiArtMake(id, m_scale);
     return m_art[id];
 }
 
+void Ui::SetScale(float scale)
+{
+    std::map<TextKey, Text>::iterator t;
+    int i;
+
+    if (scale == m_scale) return;
+    m_scale = scale;
+    for (t = m_texts.begin(); t != m_texts.end(); ++t) if (t->second.image != NULL) t->second.image->Release();
+    m_texts.clear();
+    for (i = 0; i < UIART_COUNT; i++) {
+        if (m_art[i] != NULL) m_art[i]->Release();
+        m_art[i] = NULL;
+    }
+    // Text can have other heights now
+    Arrange(&m_page);
+    Arrange(&m_old);
+    Arrange(&m_dialog);
+    ScrollToFocus(true);
+    StartFocus(true);
+}
+
 RasterImage *Ui::GetText(const string &text, int size, bool bold, int width)
+{
+    return GetPixels(text, (int)(size * m_scale + 0.5f), bold, (int)(width * m_scale));
+}
+
+RasterImage *Ui::GetPixels(const string &text, int size, bool bold, int width)
 {
     TextKey key(text, std::pair<int, int>(size, width * 2 + (bold ? 1 : 0)));
     std::map<TextKey, Text>::iterator t = m_texts.find(key);
@@ -809,7 +835,7 @@ int Ui::TextHeight(const string &text, int size, bool bold, int width)
 {
     RasterImage *image = GetText(text, size, bold, width);
 
-    return image == NULL ? 0 : image->height;
+    return image == NULL ? 0 : (int)ceil(Units(image->height));
 }
 
 void Ui::Put(RasterImage *image, float x, float y, float w, float h, unsigned long color, float alpha)
@@ -844,7 +870,7 @@ void Ui::PutPart(RasterImage *image, float x, float y, float w, float h, float s
     m_items.back().srcHeight = sh;
 }
 
-// Corners keep their size, the rest is stretched. Whole pixels, so that the parts meet.
+// Corners keep their size, the rest is stretched. Whole pixels of the picture, so that the parts meet.
 void Ui::PutFrame(UiArtId id, int corner, float x, float y, float w, float h, float alpha)
 {
     RasterImage *image = Art(id);
@@ -852,12 +878,13 @@ void Ui::PutFrame(UiArtId id, int corner, float x, float y, float w, float h, fl
     float dx[4], dy[4], sx[4], sy[4];
     int i, j;
 
-    x = (float)floor(x + m_dx + 0.5f) - m_dx;
-    y = (float)floor(y + m_dy + 0.5f) - m_dy;
-    w = (float)floor(w + 0.5f);
-    h = (float)floor(h + 0.5f);
+    x = (float)floor((x + m_dx) * m_scale + 0.5f) / m_scale - m_dx;
+    y = (float)floor((y + m_dy) * m_scale + 0.5f) / m_scale - m_dy;
+    w = (float)floor(w * m_scale + 0.5f) / m_scale;
+    h = (float)floor(h * m_scale + 0.5f) / m_scale;
     dx[0] = x; dx[1] = x + c; dx[2] = x + w - c; dx[3] = x + w;
     dy[0] = y; dy[1] = y + c; dy[2] = y + h - c; dy[3] = y + h;
+    c *= m_scale;
     sx[0] = 0; sx[1] = c; sx[2] = iw - c; sx[3] = iw;
     sy[0] = 0; sy[1] = c; sy[2] = ih - c; sy[3] = ih;
     for (j = 0; j < 3; j++) for (i = 0; i < 3; i++)
@@ -871,10 +898,10 @@ void Ui::PutText(const string &text, int size, bool bold, int width, float x, fl
     RasterImage *image = GetText(text, size, bold, width);
 
     if (image == NULL) return;
-    if (align == CENTER) x += (float)((width - image->width) / 2);
-    if (align == RIGHT) x += (float)(width - image->width);
-    if (height > 0) y += (float)floor((height - image->height) / 2);
-    Put(image, x, y, (float)image->width, (float)image->height, color, alpha);
+    if (align == CENTER) x += (int)((width * m_scale - image->width) / 2) / m_scale;
+    if (align == RIGHT) x += width - Units(image->width);
+    if (height > 0) y += (float)floor((height * m_scale - image->height) / 2) / m_scale;
+    Put(image, x, y, Units(image->width), Units(image->height), color, alpha);
 }
 
 void Ui::PutBand(float y, float height, float alpha)
@@ -906,7 +933,7 @@ void Ui::DrawBusy(float x, float y, float size)
 void Ui::DrawFurniture(const UiPage &page, float alpha)
 {
     if (page.style == UI_START) {
-        RasterImage *name = GetText("PiMCX", 2 * START_NAME, false, UI_WIDTH);      // twice as large: sharp in the boot picture
+        RasterImage *name = GetPixels("PiMCX", 2 * START_NAME, false, UI_WIDTH);    // always these pixels: as in the boot picture
         Put(Art(UIART_BIG_LOGO), (UI_WIDTH - START_LOGO) / 2, START_LOGO_Y, START_LOGO, START_LOGO, 0xFFFFFFFFu, alpha);
         if (name != NULL)
             Put(name, (float)floor(UI_WIDTH / 2 - name->width / 4.0f), START_NAME_Y, name->width / 2.0f, name->height / 2.0f, WHITE, alpha);
@@ -989,7 +1016,7 @@ void Ui::PutTabText(const string &text, int size, int large, bool bold, float x,
     if (focus >= 1) scale = 1;
     x = TAB_X + (x - TAB_X) * grown;
     y = TAB_Y + TAB_HEIGHT / 2 + (y - TAB_Y - TAB_HEIGHT / 2) * grown;
-    Put(image, x, y - image->height * scale / 2, image->width * scale, image->height * scale, color, alpha);
+    Put(image, x, y - Units(image->height) * scale / 2, Units(image->width) * scale, Units(image->height) * scale, color, alpha);
 }
 
 // big: 1 as the one that is shown, 0 as the others
@@ -1014,13 +1041,13 @@ void Ui::DrawTabs(const UiPage &page, bool active)
         at = (page.tab + i) % count;
         places[at] = x;
         image = GetText(page.tabs[at].text, i == 0 ? SIZE_TAB_SHOWN : SIZE_TAB, i == 0, 500);
-        if (image != NULL) x += image->width + TAB_GAP;
+        if (image != NULL) x += Units(image->width) + TAB_GAP;
     }
     for (i = 0, x = TAB_X; moves && i < count; i++) {
         at = (m_oldTab + i) % count;
         old[at] = x;
         image = GetText(page.tabs[at].text, i == 0 ? SIZE_TAB_SHOWN : SIZE_TAB, i == 0, 500);
-        if (image != NULL) x += image->width + TAB_GAP;
+        if (image != NULL) x += Units(image->width) + TAB_GAP;
     }
     AddFade(false, UI_WIDTH - 4, UI_WIDTH - 110);
     for (i = 0; i < count; i++) {
@@ -1041,7 +1068,7 @@ void Ui::DrawTabs(const UiPage &page, bool active)
         image = GetText(page.tabs[page.tab].text, SIZE_TAB_SHOWN, true, 500);
         PutTabText("\xE2\x80\xB9", SIZE_CHEVRON, LARGE_CHEVRON, true, TAB_X - 28, TAB_Y + TAB_HEIGHT / 2 - 3, focus, WHITE, t * x);
         if (image != NULL)
-            PutTabText("\xE2\x80\xBA", SIZE_CHEVRON, LARGE_CHEVRON, true, (float)(TAB_X + image->width + 8), TAB_Y + TAB_HEIGHT / 2 - 3, focus, WHITE, t * x);
+            PutTabText("\xE2\x80\xBA", SIZE_CHEVRON, LARGE_CHEVRON, true, TAB_X + Units(image->width) + 8, TAB_Y + TAB_HEIGHT / 2 - 3, focus, WHITE, t * x);
     }
 }
 
@@ -1127,11 +1154,11 @@ void Ui::DrawField(const UiPage &page, const UiElement &e, bool active)
     }
     if (e.value.size() > FIELD_SHOWN) shown = "\xE2\x80\xA6" + shown;
     image = GetText(shown, SIZE_TEXT, false, (int)w - 2 * PADDING);
-    end = x + PADDING + (image == NULL ? 0 : image->width);
+    end = x + PADDING + (image == NULL ? 0 : Units(image->width));
     // Marked: what is entered now replaces it
     if (entered && m_fresh && !HasKeyboard(page) && image != NULL)
-        Put(NULL, x + PADDING - 3, y + 8, (float)image->width + 5, ROW - 16, 0xFF3C8FD8u, 0.55f);
-    if (image != NULL) Put(image, x + PADDING, y + (float)floor((ROW - (float)image->height) / 2), (float)image->width, (float)image->height, WHITE, alpha);
+        Put(NULL, x + PADDING - 3, y + 8, Units(image->width) + 5, ROW - 16, 0xFF3C8FD8u, 0.55f);
+    if (image != NULL) Put(image, x + PADDING, y + (float)floor((ROW * m_scale - image->height) / 2) / m_scale, Units(image->width), Units(image->height), WHITE, alpha);
     if (entered && (!m_fresh || image == NULL || HasKeyboard(page))) Put(NULL, end + 1, y + 10, 2, ROW - 20, WHITE, 0.9f);
 }
 
@@ -1145,7 +1172,7 @@ void Ui::DrawGleam()
     int i;
 
     if (m_gleamKind == UI_CHECKBOX || m_gleamKind == UI_RADIO) {        // in its shape
-        image = UiArtMarkGleam(m_gleamKind == UI_RADIO, passed * GleamLength() / GleamTime() - drop, drop, tint);
+        image = UiArtMarkGleam(m_gleamKind == UI_RADIO, passed * GleamLength() / GleamTime() - drop, drop, tint, m_scale);
         Put(image, x - 2, y - 2, UIART_MARK, UIART_MARK, 0xFFFFFFFFu, 1);
         image->Release();
         return;

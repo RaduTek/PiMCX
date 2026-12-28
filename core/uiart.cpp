@@ -30,8 +30,9 @@ static void Over(Pixel *p, float r, float g, float b, float a)
     p->a = a + p->a * (1 - a);
 }
 
-static float Inside(float distance) { return Clamp(0.5f - distance); }
-static float Line(float distance, float width) { return Clamp(0.5f + width / 2 - (float)fabs(distance)); }
+// An edge is one pixel of the image wide. scale: pixels per unit
+static float Inside(float distance, float scale) { return Clamp(0.5f - distance * scale); }
+static float Line(float distance, float width, float scale) { return Clamp(0.5f + width * scale / 2 - (float)fabs(distance) * scale); }
 static float Length(float x, float y) { return (float)sqrt(x * x + y * y); }
 
 // Rectangle around 0, 0 with round corners
@@ -113,15 +114,15 @@ static void Start(Pixel *p, float u, float v)
 }
 
 // The glass: dark, bright at the top left, with a light border
-static void Glass(Pixel *p, float d, float u, float v)
+static void Glass(Pixel *p, float d, float u, float v, float scale)
 {
     float shine;
 
-    Over(p, 0.02f, 0.07f, 0.20f, Inside(d) * 0.62f);
+    Over(p, 0.02f, 0.07f, 0.20f, Inside(d, scale) * 0.62f);
     shine = (1 - 0.75f * u) * Smooth(0.62f - 0.30f * u, 0.0f, v);
-    Over(p, 0.72f, 0.84f, 1, Inside(d + 1) * 0.55f * shine);
-    Over(p, 0.55f, 0.75f, 1, Inside(d + 1) * 0.12f * Smooth(0.75f, 1, v));
-    Over(p, 0.86f, 0.93f, 1, Line(d + 1.2f, 1.8f) * Mix(0.95f, 0.55f, v));
+    Over(p, 0.72f, 0.84f, 1, Inside(d + 1, scale) * 0.55f * shine);
+    Over(p, 0.55f, 0.75f, 1, Inside(d + 1, scale) * 0.12f * Smooth(0.75f, 1, v));
+    Over(p, 0.86f, 0.93f, 1, Line(d + 1.2f, 1.8f, scale) * Mix(0.95f, 0.55f, v));
 }
 
 static float Arrow(float x, float y, float s)
@@ -161,7 +162,7 @@ static float GleamAlpha(float x, float y, float w)
     return 0.72f * Smooth(9, -8, Drop(x, y, 14, 1.5f, w - UIART_GLEAM_HEAD, 20)) * Mix(0.7f, 1, Smooth(0, 0.7f, x / w));
 }
 
-static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
+static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h, float scale)
 {
     float x = px - w / 2, y = py - h / 2, u = px / w, v = py / h, d, t;
 
@@ -173,56 +174,56 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
         Start(p, u, v);
         break;
     case UIART_FOCUS:
-        Glass(p, Box(x, y, w / 2, h / 2, 5), u, v);
+        Glass(p, Box(x, y, w / 2, h / 2, 5), u, v, scale);
         break;
     case UIART_BUTTON:
         d = Box(x, y, w / 2, h / 2, 5);
-        Over(p, 0.05f, 0.15f, 0.35f, Inside(d) * 0.25f);
-        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.4f) * 0.34f);
+        Over(p, 0.05f, 0.15f, 0.35f, Inside(d, scale) * 0.25f);
+        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.4f, scale) * 0.34f);
         break;
     case UIART_PANEL:
         d = Box(x, y, w / 2, h / 2, 6);
         t = Smooth(0, 1, v);
-        Over(p, Mix(0.24f, 0.07f, t), Mix(0.47f, 0.25f, t), Mix(0.66f, 0.46f, t), Inside(d) * 0.97f);
-        Over(p, 1, 1, 1, Line(d + 1.8f, 3.6f) * 0.26f);
+        Over(p, Mix(0.24f, 0.07f, t), Mix(0.47f, 0.25f, t), Mix(0.66f, 0.46f, t), Inside(d, scale) * 0.97f);
+        Over(p, 1, 1, 1, Line(d + 1.8f, 3.6f, scale) * 0.26f);
         // Glow from the edge inwards, both directions blend in the corners. It ends at the sharp edge of the contents.
         t = 1 - (1 - PanelGlow(w / 2 - (float)fabs(x))) * (1 - PanelGlow(h / 2 - (float)fabs(y)));
-        Over(p, 1, 1, 1, Inside(d + 3.6f) * (1 - Inside(Box(x, y, w / 2 - 8, h / 2 - 8, 3))) * t * 0.30f);
+        Over(p, 1, 1, 1, Inside(d + 3.6f, scale) * (1 - Inside(Box(x, y, w / 2 - 8, h / 2 - 8, 3), scale)) * t * 0.30f);
         break;
     case UIART_CHECKBOX:
         d = Box(x, y, 14, 14, 3);
-        Over(p, 0.03f, 0.09f, 0.24f, Inside(d) * 0.35f);
-        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.6f) * 0.55f);
+        Over(p, 0.03f, 0.09f, 0.24f, Inside(d, scale) * 0.35f);
+        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.6f, scale) * 0.55f);
         break;
     case UIART_CHECKBOX_FOCUS:
-        Glass(p, Box(x, y, 17, 17, 4), Clamp((x + 17) / 34), Clamp((y + 17) / 34));
+        Glass(p, Box(x, y, 17, 17, 4), Clamp((x + 17) / 34), Clamp((y + 17) / 34), scale);
         break;
     case UIART_CHECK:
-        Over(p, 1, 1, 1, Inside(CheckMark(x, y, 10) - 1.9f));
+        Over(p, 1, 1, 1, Inside(CheckMark(x, y, 10) - 1.9f, scale));
         break;
     case UIART_RADIO:
         d = Length(x, y) - 14;
-        Over(p, 0.03f, 0.09f, 0.24f, Inside(d) * 0.35f);
-        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.6f) * 0.55f);
+        Over(p, 0.03f, 0.09f, 0.24f, Inside(d, scale) * 0.35f);
+        Over(p, 0.65f, 0.82f, 1, Line(d + 1, 1.6f, scale) * 0.55f);
         break;
     case UIART_RADIO_FOCUS:
-        Glass(p, Length(x, y) - 17, Clamp((x + 17) / 34), Clamp((y + 17) / 34));
+        Glass(p, Length(x, y) - 17, Clamp((x + 17) / 34), Clamp((y + 17) / 34), scale);
         break;
     case UIART_BULLET:
-        Over(p, 1, 1, 1, Inside(Length(x, y) - 6));
+        Over(p, 1, 1, 1, Inside(Length(x, y) - 6, scale));
         break;
     case UIART_BUSY:
         d = Length(x, y) - w * 0.32f;
         Over(p, 0.45f, 0.80f, 1, 0.45f * Bell(d / (w * 0.09f)) * Smooth(w * 0.5f, w * 0.42f, Length(x, y)));
-        Over(p, 0.10f, 0.38f, 0.62f, Line(d, w * 0.085f) * 0.9f);
+        Over(p, 0.10f, 0.38f, 0.62f, Line(d, w * 0.085f, scale) * 0.9f);
         break;
     case UIART_BUSY_ARC:
         // Fades out along the ring, behind the bright end at the right
         t = (float)atan2(y, x);
         if (t > 0) t -= 6.2831853f;
         t = Clamp(1 + t / 3.6f);
-        d = Line(Length(x, y) - w * 0.32f, w * 0.085f) * t * t;
-        t = Inside(Length(x - w * 0.32f, y) - w * 0.0425f);
+        d = Line(Length(x, y) - w * 0.32f, w * 0.085f, scale) * t * t;
+        t = Inside(Length(x - w * 0.32f, y) - w * 0.0425f, scale);
         Over(p, 0.80f, 0.97f, 1, d > t ? d : t);
         break;
     case UIART_GLEAM:
@@ -237,47 +238,47 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
         d = Length(x, y) - w * 0.44f;
         Over(p, 0.40f, 0.75f, 1, d > 0 ? 0.5f * Bell(d / (w * 0.03f)) : 0);
         t = Clamp((y + w * 0.44f) / (w * 0.88f));
-        Over(p, Mix(0.30f, 0.02f, t), Mix(0.78f, 0.32f, t), Mix(0.98f, 0.66f, t), Inside(d));
-        Over(p, 1, 1, 1, 0.38f * Inside(Length(x, y + w * 0.62f) - w * 0.62f) * Inside(d + w * 0.03f));
-        Over(p, 1, 1, 1, Inside(Triangle(x - w * 0.02f, y, w * 0.30f)));
+        Over(p, Mix(0.30f, 0.02f, t), Mix(0.78f, 0.32f, t), Mix(0.98f, 0.66f, t), Inside(d, scale));
+        Over(p, 1, 1, 1, 0.38f * Inside(Length(x, y + w * 0.62f) - w * 0.62f, scale) * Inside(d + w * 0.03f, scale));
+        Over(p, 1, 1, 1, Inside(Triangle(x - w * 0.02f, y, w * 0.30f), scale));
         break;
     case UIART_GLOW:
         t = Length(x, y) / (w / 2);
         Over(p, 0.60f, 0.76f, 0.92f, 0.36f * Smooth(1, 0, t));
         break;
     case UIART_BIG_ARROW:
-        Over(p, 0.75f, 0.88f, 1, Inside(Arrow(x, y, w * 0.42f) - w * 0.055f));
+        Over(p, 0.75f, 0.88f, 1, Inside(Arrow(x, y, w * 0.42f) - w * 0.055f, scale));
         break;
     case UIART_BIG_CHECK:
-        Over(p, 0.75f, 0.88f, 1, Inside(CheckMark(x, y, w * 0.45f) - w * 0.055f));
+        Over(p, 0.75f, 0.88f, 1, Inside(CheckMark(x, y, w * 0.45f) - w * 0.055f, scale));
         break;
     case UIART_BIG_WARNING:
         d = Min(Segment(x, y, 0, -w * 0.38f, 0, w * 0.14f) - w * 0.055f, Length(x, y - w * 0.34f) - w * 0.07f);
-        Over(p, 0.75f, 0.88f, 1, Inside(d));
+        Over(p, 0.75f, 0.88f, 1, Inside(d, scale));
         break;
     case UIART_VOLUME:
     case UIART_NOTICE:
         // A frame of glass, brighter at the left and the top, around a blue area; the volume has a dark bar below it
         d = Box(x, y, w / 2, h / 2, 7);
         t = Clamp(0.5f + (Min(w - px, h - py) - Min(px, py)) / 8);
-        Over(p, 1, 1, 1, Inside(d) * (Mix(0.15f, 0.27f, t) + 0.19f * Smooth(-6, 0, d)));
+        Over(p, 1, 1, 1, Inside(d, scale) * (Mix(0.15f, 0.27f, t) + 0.19f * Smooth(-6, 0, d)));
         d = Box(x, y, w / 2 - 10, h / 2 - 10, 4);
         t = Smooth(12, 131, py);
-        if (id == UIART_NOTICE || py < h - 30) Over(p, Mix(0.110f, 0.294f, t), Mix(0.259f, 0.529f, t), Mix(0.435f, 0.741f, t), Inside(d));
-        else Over(p, 0.063f, 0.147f, 0.257f, Inside(d));
+        if (id == UIART_NOTICE || py < h - 30) Over(p, Mix(0.110f, 0.294f, t), Mix(0.259f, 0.529f, t), Mix(0.435f, 0.741f, t), Inside(d, scale));
+        else Over(p, 0.063f, 0.147f, 0.257f, Inside(d, scale));
         break;
     case UIART_VOLUME_LEVEL:
         t = Smooth(0.35f, 0.75f, v + 0.25f * (u - 0.5f));
         d = Mix(0.78f, 1, u);
         Over(p, Mix(0.67f, 0.60f, t) * d, Mix(0.68f, 0.78f, t) * d, Mix(0.70f, 0.87f, t) * d, 1);
-        Over(p, 1, 1, 1, 0.65f * Inside(py - 2));
+        Over(p, 1, 1, 1, 0.65f * Inside(py - 2, scale));
         break;
     case UIART_MUTED:
         // A box, a cone that opens to the right with a round front, and a cross
         d = (float)fabs(y) - (px < 8 ? 12 : 12 + 16 * Clamp((px - 8) / 14));
         t = px - 26 - 6 * (1 - y * y / 784);
-        d = Min(Inside(d), Inside(t));
-        t = Inside(Min(Segment(px, y, 43, -9, 61, 9), Segment(px, y, 43, 9, 61, -9)) - 3);
+        d = Min(Inside(d, scale), Inside(t, scale));
+        t = Inside(Min(Segment(px, y, 43, -9, 61, 9), Segment(px, y, 43, 9, 61, -9)) - 3, scale);
         Over(p, 1, 1, 1, d > t ? d : t);
         break;
     default:
@@ -287,7 +288,13 @@ static void Draw(UiArtId id, Pixel *p, float px, float py, float w, float h)
 
 static unsigned int Byte(float v, float add) { return (unsigned int)(Clamp(v) * 255 + add); }
 
-RasterImage *UiArtMake(UiArtId id)
+// The others are soft, or have the pixels for a larger screen anyway
+static bool Sharp(UiArtId id)
+{
+    return (id >= UIART_FOCUS && id <= UIART_BULLET) || id == UIART_LOGO || (id >= UIART_BIG_ARROW && id <= UIART_BIG_WARNING);
+}
+
+RasterImage *UiArtMake(UiArtId id, float scale)
 {
     static const struct { short width, height; } SIZE[UIART_COUNT] = {
         { 640, 360 }, { 320, 46 }, { 64, 46 }, { 320, 240 }, { UIART_MARK, UIART_MARK }, { UIART_MARK, UIART_MARK },
@@ -300,14 +307,15 @@ RasterImage *UiArtMake(UiArtId id)
     float add;
     int x, y;
 
-    image->width = SIZE[id].width;
-    image->height = SIZE[id].height;
+    if (!Sharp(id)) scale = 1;
+    image->width = (int)(SIZE[id].width * scale + 0.5f);
+    image->height = (int)(SIZE[id].height * scale + 0.5f);
     image->opaque = id == UIART_BACKGROUND || id == UIART_START;
     image->pixels.resize((size_t)image->width * image->height);
     for (y = 0; y < image->height; y++) {
         for (x = 0; x < image->width; x++) {
             Pixel p = { 0, 0, 0, 0 };
-            Draw(id, &p, x + 0.5f, y + 0.5f, (float)image->width, (float)image->height);
+            Draw(id, &p, (x + 0.5f) / scale, (y + 0.5f) / scale, SIZE[id].width, SIZE[id].height, scale);
             add = 0.5f;
             if (image->opaque) {            // noise instead of visible steps in the slow gradients
                 random = random * 1103515245 + 12345;
@@ -320,27 +328,27 @@ RasterImage *UiArtMake(UiArtId id)
     return image;
 }
 
-RasterImage *UiArtMarkGleam(bool round, float at, float length, float tint)
+RasterImage *UiArtMarkGleam(bool round, float at, float length, float tint, float scale)
 {
     const float W = 132, H = 46, INSET = 2, height = UIART_MARK - 2 * INSET, head = height * UIART_GLEAM_HEAD / H;
     RasterImage *image = new RasterImage;
-    int i, j;
+    int size = (int)(UIART_MARK * scale + 0.5f), i, j;
 
-    image->width = image->height = UIART_MARK;
+    image->width = image->height = size;
     image->opaque = false;
-    image->pixels.resize(UIART_MARK * UIART_MARK);
-    for (j = 0; j < UIART_MARK; j++) for (i = 0; i < UIART_MARK; i++) {
+    image->pixels.resize(size * size);
+    for (j = 0; j < size; j++) for (i = 0; i < size; i++) {
         Pixel p = { 0, 0, 0, 0 };
-        float x = i + 0.5f - UIART_MARK / 2, y = j + 0.5f - UIART_MARK / 2, from = i + 0.5f - INSET - at;
+        float x = (i + 0.5f) / scale - UIART_MARK / 2, y = (j + 0.5f) / scale - UIART_MARK / 2, from = (i + 0.5f) / scale - INSET - at;
         // As UIART_RADIO_FOCUS and UIART_CHECKBOX_FOCUS, without their bright edge
-        float mask = Inside((round ? Length(x, y) - 17 : Box(x, y, 17, 17, 4)) + 2);
+        float mask = Inside((round ? Length(x, y) - 17 : Box(x, y, 17, 17, 4)) + 2, scale);
 
         Over(&p, 0.75f, 0.89f, 1, tint * mask);
         if (from > 0 && from < length) {
             from = from < length - head ? from * (W - UIART_GLEAM_HEAD) / (length - head) : W - (length - from) * H / height;
             Over(&p, 0.86f, 0.95f, 1, GleamAlpha(from, y * H / height, W) * mask);
         }
-        image->pixels[(size_t)j * UIART_MARK + i] = Byte(p.a, 0.5f) << 24 | Byte(p.r, 0.5f) << 16 | Byte(p.g, 0.5f) << 8 | Byte(p.b, 0.5f);
+        image->pixels[(size_t)j * size + i] = Byte(p.a, 0.5f) << 24 | Byte(p.r, 0.5f) << 16 | Byte(p.g, 0.5f) << 8 | Byte(p.b, 0.5f);
     }
     return image;
 }

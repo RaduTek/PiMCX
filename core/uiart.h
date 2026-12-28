@@ -47,9 +47,10 @@ enum UiArtId
 #define UIART_PANEL_CORNER  28  // the ones of PANEL, with the glow along its edges
 #define UIART_MARK          40  // size of check boxes, radio buttons and their marks
 
-RasterImage *UiArtMake(UiArtId id);     // the caller releases it
-// UIART_GLEAM inside of a radio button (round) or check box, as large as UIART_MARK. at: left end of
+// The caller releases it. scale: the ones with sharp edges have so many times the pixels
+RasterImage *UiArtMake(UiArtId id, float scale = 1);
+// UIART_GLEAM inside of a radio button (round) or check box, UIART_MARK * scale pixels large. at: left end of
 // the drop, length: of it, both from the edge of the light; tint: 0..1 for all of the shape.
-RasterImage *UiArtMarkGleam(bool round, float at, float length, float tint);
+RasterImage *UiArtMarkGleam(bool round, float at, float length, float tint, float scale = 1);
 
 #endif
