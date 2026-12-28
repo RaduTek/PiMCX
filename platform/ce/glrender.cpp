@@ -18,12 +18,14 @@
 #include "../../bsp/include/eglwindow.h"
 #include "gpumemory.h"
 
+#pragma optimize("t", on)                   // see raster.cpp
+
 // A 1080p video needs 23 MB of the VideoCore's memory. Without them the decoder fails, and the
 // firmware's media service answers nobody until the next restart. A texture takes a little
 // more than its pixels.
 #define TEXTURE_MOST        (32 * 1024 * 1024)
 #define TEXTURE_LEAST       (12 * 1024 * 1024)
-#define VIDEO_MB            32
+#define VIDEO_MB            28
 #define TEXTURE_BYTES_IN_MB (850 * 1024)
 #define MAX_TEXTURE         2048
 #define MAX_ITEMS           4096            // per frame; 16-bit indices
@@ -197,10 +199,11 @@ static double Milliseconds()
 
 GlRender::GlRender()
     : m_gl(NULL), m_display(NULL), m_surface(NULL), m_context(NULL), m_width(0), m_height(0), m_white(0),
-      m_textureBytes(0), m_textureLimit(TEXTURE_MOST), m_frame(0), m_notDrawn(0), m_error("")
+      m_textureBytes(0), m_textureLimit(TEXTURE_MOST), m_movedBytes(0), m_move(true), m_frame(0), m_notDrawn(0), m_error("")
 {
     memset(m_programs, 0, sizeof(m_programs));
     memset(m_buffers, 0, sizeof(m_buffers));
+    memset(m_known, 0, sizeof(m_known));
     memset(&m_stats, 0, sizeof(m_stats));
 }
 
@@ -299,14 +302,9 @@ bool GlRender::Open(HWND window, int width, int height)
         static const unsigned short corners[] = { 0, 1, 2, 2, 1, 3 };
         for (int k = 0; k < 6; k++) indices[i * 6 + k] = (unsigned short)(i * 4 + corners[k]);
     }
-    m_gl->glGenBuffers(2, m_buffers);
-    m_gl->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_buffers[1]);
+    m_gl->glGenBuffers(VERTEX_BUFFERS + 1, m_buffers);
+    m_gl->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_buffers[VERTEX_BUFFERS]);
     m_gl->glBufferData(GL_ELEMENT_ARRAY_BUFFER, (long)(indices.size() * 2), &indices[0], GL_STATIC_DRAW);
-    m_gl->glBindBuffer(GL_ARRAY_BUFFER, m_buffers[0]);
-    m_gl->glVertexAttribPointer(0, 4, GL_FLOAT, 0, sizeof(Vertex), (const void *)0);
-    m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, 0, sizeof(Vertex), (const void *)16);
-    m_gl->glVertexAttribPointer(2, 4, GL_FLOAT, 0, sizeof(Vertex), (const void *)24);
-    m_gl->glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, 1, sizeof(Vertex), (const void *)40);
     for (i = 0; i < 4; i++) m_gl->glEnableVertexAttribArray(i);
     if (m_gl->glGetError() != 0) return Fail("OpenGL ES reported an error");
     m_textureLimit = TEXTURE_MOST;
@@ -321,6 +319,8 @@ bool GlRender::Open(HWND window, int width, int height)
 
 void GlRender::Close()
 {
+    Textures::iterator it;
+
     // The textures, programs and buffers go with the context
     if (m_display != NULL) {
         m_gl->eglMakeCurrent(m_display, NULL, NULL, NULL);
@@ -330,40 +330,63 @@ void GlRender::Close()
     delete m_gl;
     m_gl = NULL;
     m_display = m_surface = m_context = NULL;
+    for (it = m_textures.begin(); it != m_textures.end(); ++it) it->second.image->Release();
     m_textures.clear();
-    m_textureBytes = 0;
+    memset(m_known, 0, sizeof(m_known));
+    m_textureBytes = m_movedBytes = 0;
+}
+
+void GlRender::Forget(Textures::iterator it)
+{
+    m_gl->glDeleteTextures(1, &it->second.id);
+    m_textureBytes -= it->second.bytes;
+    if (it->second.image->pixels.empty()) m_movedBytes -= it->second.bytes;
+    it->second.image->Release();
+    m_textures.erase(it);
+    memset(m_known, 0, sizeof(m_known));
 }
 
 void GlRender::Shrink(size_t limit)
 {
     Textures::iterator it, oldest;
 
+    // Images that nobody else has any more
+    for (it = m_textures.begin(); it != m_textures.end(); ) {
+        oldest = it++;
+        if (!oldest->second.image->Shared()) Forget(oldest);
+    }
     while (m_textureBytes > limit) {
         oldest = m_textures.end();
         for (it = m_textures.begin(); it != m_textures.end(); ++it)
-            if (it->second.used != m_frame && (oldest == m_textures.end() || it->second.used < oldest->second.used)) oldest = it;
+            if (it->second.used != m_frame && !it->second.image->pixels.empty() && (oldest == m_textures.end() || it->second.used < oldest->second.used)) oldest = it;
         if (oldest == m_textures.end()) return;
-        m_gl->glDeleteTextures(1, &oldest->second.id);
-        m_textureBytes -= oldest->second.bytes;
-        m_textures.erase(oldest);
+        Forget(oldest);
     }
 }
 
 // 0: cannot be drawn
-unsigned int GlRender::GetTexture(const RasterImage &image)
+unsigned int GlRender::GetTexture(RasterImage *image)
 {
-    Textures::iterator it = m_textures.find(image.id);
+    Known &known = m_known[image->id % KNOWN];
+    Textures::iterator it;
     Texture t;
     double start;
     int attempt;
 
+    if (known.texture != NULL && known.id == image->id) {
+        known.texture->used = m_frame;
+        return known.texture->id;
+    }
+    it = m_textures.find(image->id);
     if (it != m_textures.end()) {
+        known.id = image->id;
+        known.texture = &it->second;
         it->second.used = m_frame;
         return it->second.id;
     }
-    if (image.width > MAX_TEXTURE || image.height > MAX_TEXTURE || image.pixels.empty()) return 0;
+    if (image->width > MAX_TEXTURE || image->height > MAX_TEXTURE || image->pixels.empty()) return 0;
     start = Milliseconds();
-    t.bytes = image.pixels.size() * 4;
+    t.bytes = image->pixels.size() * 4;
     t.used = m_frame;
     Shrink(t.bytes < m_textureLimit ? m_textureLimit - t.bytes : 0);
     m_gl->glGenTextures(1, &t.id);
@@ -373,8 +396,8 @@ unsigned int GlRender::GetTexture(const RasterImage &image)
     m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     m_gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     for (attempt = 0; ; attempt++) {
-        m_gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-            &image.pixels[0]);
+        m_gl->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, image->width, image->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+            &image->pixels[0]);
         if (m_gl->glGetError() == 0) break;
         if (attempt > 0) {
             m_gl->glDeleteTextures(1, &t.id);
@@ -382,7 +405,15 @@ unsigned int GlRender::GetTexture(const RasterImage &image)
         }
         Shrink(0);                          // out of memory: everything that this frame does not need
     }
-    m_textures[image.id] = t;
+    t.image = image;
+    image->AddRef();
+    // CE has little memory for a second copy, but some space has to stay for images that
+    // can come and go
+    if (m_move && image->movable && m_movedBytes + t.bytes <= m_textureLimit / 8 * 7) {
+        image->pixels.Free();
+        m_movedBytes += t.bytes;
+    }
+    m_textures[image->id] = t;
     m_textureBytes += t.bytes;
     m_stats.uploads++;
     m_stats.uploadBytes += (unsigned long)t.bytes;
@@ -390,36 +421,37 @@ unsigned int GlRender::GetTexture(const RasterImage &image)
     return t.id;
 }
 
-static unsigned char Part(double v)
+static unsigned char Part(float v)
 {
-    return (unsigned char)(v <= 0 ? 0 : v >= 1 ? 255 : v * 255 + 0.5);
+    return (unsigned char)(int)(v <= 0 ? 0 : v >= 255 ? 255 : v + 0.5f);
 }
 
-void GlRender::AddItem(const RasterItem &item)
+void GlRender::AddItem(const RasterItem &item, Vertex *out)
 {
     const RasterMatrix &m = item.matrix;
     Vertex v;
-    float alpha = (float)(item.color >> 24) / 255 * (item.alpha > 1 ? 1 : item.alpha), sx, sy, x, y;
+    float alpha = (float)(item.color >> 24) * (1 / 255.0f) * (item.alpha > 1 ? 1 : item.alpha), sx, sy, x, y;
     float left = 0, top = 0, right = 1, bottom = 1;
+    float scaleX = 2.0f / m_width, scaleY = 2.0f / m_height;
     int i;
 
     v.z = 0;
     v.minU = v.minV = v.maxU = v.maxV = 0.5f;
     // The texture's red is the image's blue, but the shader has put that right
-    v.color[0] = Part(alpha * ((item.color >> 16) & 255) / 255);
-    v.color[1] = Part(alpha * ((item.color >> 8) & 255) / 255);
-    v.color[2] = Part(alpha * (item.color & 255) / 255);
-    v.color[3] = Part(alpha);
+    v.color[0] = Part(alpha * ((item.color >> 16) & 255));
+    v.color[1] = Part(alpha * ((item.color >> 8) & 255));
+    v.color[2] = Part(alpha * (item.color & 255));
+    v.color[3] = Part(alpha * 255);
     if (item.image != NULL) {
-        float width = (float)item.image->width, height = (float)item.image->height;
-        left = item.srcX / width;
-        top = item.srcY / height;
-        right = (item.srcX + item.srcWidth) / width;
-        bottom = (item.srcY + item.srcHeight) / height;
-        v.minU = (float)((floor(item.srcX + 0.001) + 0.5) / width);
-        v.minV = (float)((floor(item.srcY + 0.001) + 0.5) / height);
-        v.maxU = (float)((ceil(item.srcX + item.srcWidth - 0.001) - 0.5) / width);
-        v.maxV = (float)((ceil(item.srcY + item.srcHeight - 0.001) - 0.5) / height);
+        float width = 1.0f / item.image->width, height = 1.0f / item.image->height;
+        left = item.srcX * width;
+        top = item.srcY * height;
+        right = (item.srcX + item.srcWidth) * width;
+        bottom = (item.srcY + item.srcHeight) * height;
+        v.minU = (RasterFloor(item.srcX + 0.001f) + 0.5f) * width;
+        v.minV = (RasterFloor(item.srcY + 0.001f) + 0.5f) * height;
+        v.maxU = (RasterCeil(item.srcX + item.srcWidth - 0.001f) - 0.5f) * width;
+        v.maxV = (RasterCeil(item.srcY + item.srcHeight - 0.001f) - 0.5f) * height;
         if (v.maxU < v.minU) v.maxU = v.minU;
         if (v.maxV < v.minV) v.maxV = v.minV;
     }
@@ -429,11 +461,11 @@ void GlRender::AddItem(const RasterItem &item)
         x = m.a * sx + m.c * sy + m.e;
         y = m.b * sx + m.d * sy + m.f;
         v.w = m.g * sx + m.h * sy + m.i;
-        v.x = 2 * x / m_width - v.w;
-        v.y = v.w - 2 * y / m_height;
+        v.x = x * scaleX - v.w;
+        v.y = v.w - y * scaleY;
         v.u = (i & 1) ? right : left;
         v.v = (i & 2) ? bottom : top;
-        m_vertices.push_back(v);
+        out[i] = v;
     }
 }
 
@@ -481,7 +513,8 @@ void GlRender::Draw(const std::vector<RasterItem> &items, unsigned long backgrou
 {
     RasterRect screen(0, 0, m_width, m_height);
     size_t first = 0, i, end, count, n;
-    std::vector<unsigned int> textures;
+    std::vector<unsigned int> &textures = m_bound;
+    const RasterItem *set[MAX_GRADIENTS + 1] = { NULL };
     unsigned int bound = 0xFFFFFFFFu, program = 0;
     bool hole = false;
 
@@ -491,32 +524,41 @@ void GlRender::Draw(const std::vector<RasterItem> &items, unsigned long backgrou
     for (i = 0; i < items.size(); i++) if (items[i].Covers(screen)) first = i;
     count = items.size() - first;
     if (count > MAX_ITEMS) count = MAX_ITEMS;
-    m_vertices.clear();
-    textures.resize(count);
+    if (textures.size() < count) {
+        textures.resize(count);
+        m_vertices.resize(count * 4);
+    }
     for (i = 0; i < count; i++) {
         const RasterItem &item = items[first + i];
-        textures[i] = item.image == NULL ? m_white : GetTexture(*item.image);
+        textures[i] = item.image == NULL ? m_white : GetTexture(item.image);
         if (textures[i] == 0 || item.gradients.size() > MAX_GRADIENTS) m_notDrawn++;
-        AddItem(item);
+        AddItem(item, &m_vertices[i * 4]);
     }
     m_gl->glClearColor(((background >> 16) & 255) / 255.0f, ((background >> 8) & 255) / 255.0f, (background & 255) / 255.0f,
         (background >> 24) / 255.0f);
     m_gl->glClear(GL_COLOR_BUFFER_BIT);
     if (count == 0) return;
-    m_gl->glBufferData(GL_ARRAY_BUFFER, (long)(m_vertices.size() * sizeof(Vertex)), &m_vertices[0], GL_STREAM_DRAW);
+    // Not the one that the frame before is still drawn from: replacing that waits for it
+    m_gl->glBindBuffer(GL_ARRAY_BUFFER, m_buffers[m_frame % VERTEX_BUFFERS]);
+    m_gl->glVertexAttribPointer(0, 4, GL_FLOAT, 0, sizeof(Vertex), (const void *)0);
+    m_gl->glVertexAttribPointer(1, 2, GL_FLOAT, 0, sizeof(Vertex), (const void *)16);
+    m_gl->glVertexAttribPointer(2, 4, GL_FLOAT, 0, sizeof(Vertex), (const void *)24);
+    m_gl->glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, 1, sizeof(Vertex), (const void *)40);
+    m_gl->glBufferData(GL_ARRAY_BUFFER, (long)(count * 4 * sizeof(Vertex)), &m_vertices[0], GL_STREAM_DRAW);
     m_gl->glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     for (i = 0; i < count; i = end) {
         const RasterItem &item = items[first + i];
         n = item.gradients.size() < MAX_GRADIENTS ? item.gradients.size() : MAX_GRADIENTS;
         end = i + 1;
         if (textures[i] == 0) continue;
-        while (n == 0 && end < count && textures[end] == textures[i] && items[first + end].gradients.empty() &&
-            items[first + end].hole == item.hole) end++;
+        while (end < count && textures[end] == textures[i] && items[first + end].hole == item.hole &&
+            items[first + end].gradients == item.gradients) end++;
         if (textures[i] != bound) m_gl->glBindTexture(GL_TEXTURE_2D, textures[i]);
         bound = textures[i];
         if (m_programs[n].id != program) m_gl->glUseProgram(m_programs[n].id);
         program = m_programs[n].id;
-        if (n != 0) SetGradients(m_programs[n], item);
+        if (n != 0 && (set[n] == NULL || !(set[n]->gradients == item.gradients))) SetGradients(m_programs[n], item);
+        set[n] = &item;
         // A hole takes away what is there, so that the video can be seen
         if (item.hole != hole) m_gl->glBlendFunc(item.hole ? GL_ZERO : GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         hole = item.hole;

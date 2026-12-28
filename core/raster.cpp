@@ -8,6 +8,8 @@
 #include <string.h>
 #include "raster.h"
 
+#pragma optimize("t", on)                   // runs for every frame; the rest of the program is built small
+
 #define NEARLY(a, b)        (fabs((double)(a) - (double)(b)) < 0.002)
 #define ONE                 65536.0
 #define MAX_POSITION        16000.0
@@ -70,8 +72,53 @@ bool RasterMatrix::Invert(RasterMatrix *inverse) const
     return true;
 }
 
+// Room for the pixels; returns where the data starts
+char *RasterPixels::Align()
+{
+    char *start = &m_data[0];
+
+    m_at = (unsigned int *)(((size_t)start + SPARE) & ~(size_t)SPARE);
+    return start;
+}
+
+void RasterPixels::resize(size_t count)
+{
+    Free();
+    if (count == 0) return;
+    m_data.resize(count * 4 + SPARE);
+    m_count = count;
+    Align();
+}
+
+void RasterPixels::assign(size_t count, unsigned int value)
+{
+    resize(count);
+    for (size_t i = 0; i < count; i++) m_at[i] = value;
+}
+
+void RasterPixels::Take(std::string &data)
+{
+    size_t bytes = data.size() & ~(size_t)3;
+    char *start;
+
+    Free();
+    if (bytes == 0) return;
+    m_data.swap(data);
+    m_data.resize(bytes + SPARE);
+    m_count = bytes / 4;
+    start = Align();
+    if ((char *)m_at != start) memmove(m_at, start, bytes);
+}
+
+void RasterPixels::Free()
+{
+    std::string().swap(m_data);
+    m_at = NULL;
+    m_count = 0;
+}
+
 RasterImage::RasterImage()
-    : width(0), height(0), opaque(false), m_refs(1), m_uses(0)
+    : width(0), height(0), opaque(false), movable(false), m_refs(1), m_uses(0)
 {
     static unsigned long s_last;            // all images are made in one thread
 
@@ -115,6 +162,18 @@ RasterItem::~RasterItem()
     SetImage(NULL);
 }
 
+void RasterItem::Reset()
+{
+    SetImage(NULL);
+    matrix = RasterMatrix();
+    x = y = width = height = srcX = srcY = srcWidth = srcHeight = 0;
+    color = 0xFFFFFFFFu;
+    alpha = 1;
+    hole = false;
+    if (!gradients.empty()) gradients.clear();
+    bounds = RasterRect();
+}
+
 void RasterItem::SetImage(RasterImage *other)
 {
     if (other != NULL) other->AddRef();
@@ -134,7 +193,13 @@ static int Edge(double v)
 {
     if (v < -30000) return -30000;
     if (v > 30000) return 30000;
-    return (int)ceil(v - 0.5);
+    return RasterCeil(v - 0.5);
+}
+
+bool RasterItem::AtOwnSize() const
+{
+    return image != NULL && matrix.Straight() && srcWidth > 0 && srcHeight > 0 &&
+        NEARLY(matrix.a * width / srcWidth, 1) && NEARLY(matrix.d * height / srcHeight, 1);
 }
 
 void RasterItem::Prepare(const RasterRect &screen)
@@ -143,15 +208,23 @@ void RasterItem::Prepare(const RasterRect &screen)
     int i;
 
     // Images at their own size go to whole pixels, or text would be blurred
-    if (image != NULL && matrix.Straight() && srcWidth > 0 && srcHeight > 0) {
-        sx = matrix.a * width / srcWidth;
-        sy = matrix.d * height / srcHeight;
-        if (NEARLY(sx, 1) && NEARLY(sy, 1)) {
-            l = matrix.a * x + matrix.e;
-            t = matrix.d * y + matrix.f;
-            matrix.e += (float)(floor(l + 0.5) - l);
-            matrix.f += (float)(floor(t + 0.5) - t);
+    if (AtOwnSize()) {
+        l = matrix.a * x + matrix.e;
+        t = matrix.d * y + matrix.f;
+        if (fabs(l) < MAX_POSITION && fabs(t) < MAX_POSITION) {
+            matrix.e += (float)(RasterFloor(l + 0.5) - l);
+            matrix.f += (float)(RasterFloor(t + 0.5) - t);
         }
+    }
+    if (matrix.Straight()) {
+        l = matrix.a * x + matrix.e;
+        r = matrix.a * (x + width) + matrix.e;
+        t = matrix.d * y + matrix.f;
+        b = matrix.d * (y + height) + matrix.f;
+        bounds = RasterRect(Edge(l < r ? l : r), Edge(t < b ? t : b), Edge(l < r ? r : l), Edge(t < b ? b : t));
+        bounds.Clip(screen);
+        if (width <= 0 || height <= 0 || alpha <= 0) bounds = RasterRect();
+        return;
     }
     for (i = 0; i < 4; i++) {
         sx = (i & 1) ? x + width : x;

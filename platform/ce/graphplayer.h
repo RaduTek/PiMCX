@@ -88,6 +88,7 @@ private:
     void ShowWindow();
     void PlaceVideo();
     void LogPlace(bool refused);
+    void LimitBuffers();
     void LogGraph();
     void Fail(const char *why, long code);
     bool Seek(unsigned long ms, long rate = 1000);

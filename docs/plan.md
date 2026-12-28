@@ -27,8 +27,13 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   powerline adapter. A TCP forwarder on the PC, which confirms the data at once, made it 0.05-0.13 s with either. Not
   used: a cable is fast enough without it. For slow connections it is kept as `pcsetup/Forwarder.cs`.
 - The now playing screen took 230 ms per frame before drawing stopped allocating memory; not measured since.
-- The Pi 1 is untested. Is composition fast enough there? Fallbacks: fewer animations, or the 480p
-  menus of the settings.
+- Pi 1: the menus wait for the processor, which is busy with receiving. Music library and back (720p, no transitions): 18 MB,
+  12.2 s of processor time, 0.7 s per MB. RDP control: 30 % decrypting and unpacking (half of it RC4, SHA-1 and MD5) and 8 %
+  sending; network stack, NDIS and USB 34 %; `main` 8 %; scene and drawing 17 %. With `pcsetup/Forwarder.cs` 10.1 s.
+  Without encryption from the PC to the extender (`MinEncryptionLevel` 1 instead of 3 at the PC's listener `EH-Tcp`, restart the
+  PC; the menus then cross the network in clear), counted with `CeGetIdleTimeEx`, same steps: 13.8 s before, 11.6 s without
+  encryption, 9.3 s without encryption and with the forwarder.
+  Media Center finishes sending a page before it reacts to a key.
 - The specification only names the animation curves (ease in, S-curve and so on); their shapes in
   `core/scene` are assumed. Compare the movement with Media Center on the PC.
 - What a gradient's colour mask does to the colours (`core/scene`: 0 = no effect, per channel) is concluded from
@@ -77,7 +82,8 @@ Develop on the Pi 3 first; the Pi 1 is the performance target.
   draw, about 200 draw calls per frame) and still looks smooth, because it moves slowly. Not measured at 720p, which is still the default.
 - **The program's own screens** are always drawn at 1280x720 and scaled. To follow the setting, `core/ui` has to make text and
   artwork at the real size; `Ui::Layout` only scales the places.
-- **Pi 1:** runs, with 1080p H.264 at 25 frames/s; menus at 40-60 frames/s with little idle time left. 480p not measured yet.
+- **Pi 1:** runs, with 1080p H.264 at 25 frames/s under 1080p menus. A recorded session at 720p: 5-6 ms to draw a full screen,
+  60 frames/s, processor half idle. Only branches of the scene that changed are laid out again. 480p not measured yet.
 - Can scene data be little-endian (`BIG`=0)? It would save byte swapping, but only `BIG`=1 is known to work.
 - Does `mstscax` survive the private fast-path message 0x0D (UI sounds, video rectangle)?
 - Videos of an add-in on a server that needs its host name do not play, because Media Center sends only the address. Playing the

@@ -58,8 +58,19 @@ Memory on a Pi 1 (256 MB) is only just enough for the menus and a 1080p video to
 - The decoder needs 40 MB of Windows CE's memory, in pieces of 3 MB. Scrolling through pictures scatters the free
   memory, so the program takes these blocks when it starts and lends them to each video (`platform/ce/videoreserve`;
   log: `memory for videos: 21 of 21 blocks`). Fewer than 21: the memory was scattered before, restart the Pi.
+  Between the program and the decoder the blocks stay with `vchiq.dll` (registry `KeepMemory`, set by the image in `os/`);
+  without that the pictures can take the memory in the moment the video opens.
 - The decoder needs 23 MB of the VideoCore's memory. Without them the firmware's media service hangs until the next
-  restart. The textures leave 32 MB free (`platform/ce/glrender.cpp`).
+  restart. The textures leave 28 MB free (`platform/ce/glrender.cpp`). Menus and a video both in 1080p need
+  `gpu_mem=112`, which the image sets; with 96 MB the video fails.
+- CE's MP4 splitter makes each of its buffers as large as the largest frame of the file, and 49 of them: 19 MB with one
+  1080p video, and the program ended when the details were opened. `LimitBuffers` (`platform/ce/graphplayer.cpp`) allows
+  6 MB (log: `15 buffers of 388 KB instead of 49`); it plays with 3 buffers, too. With a 1080p video and 1080p menus
+  9-18 MB stay free.
+- Most pictures are kept only once: Windows CE's copy goes when the VideoCore has its own.
+- A full-screen picture of the 1080p menus has 8 MB. It is received into one buffer of its size and converted in there
+  (`RasterPixels`). The strings of CE's C++ library have no room to grow, so appending to one copies it every time; and
+  when memory runs out, `new` returns NULL and the program ends with a Data Abort in `basic_string::_Copy`.
 
 **Volume and mute** keys change CE's system volume, in 20 steps, and show it at the top right as Media Center does, also above videos
 (`volume.cpp`, `core/osd`). The level is kept in the registry (`HKCU\ControlPanel\Volume`), mute is not; the image in `os/` starts with the highest. If CEonPi's

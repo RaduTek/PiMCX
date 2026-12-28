@@ -51,7 +51,8 @@ public:
     virtual void OnDestroy(unsigned long id) = 0;
     // After OnCreate for messages that create an object
     virtual void OnMessage(const std::string &name, long number, unsigned long subject, const SplashArgs &args) = 0;
-    virtual void OnImage(const SplashArgs &args, const std::string &data) = 0;     // Rasterizer_LoadRawImage
+    // Rasterizer_LoadRawImage; the first sink can take the data, which nobody needs any more
+    virtual void OnImage(const SplashArgs &args, std::string &data) = 0;
     virtual void OnSoundData(unsigned long, const SplashArgs &, const std::string &) {}     // SoundBuffer_LoadSoundData
 };
 
@@ -89,7 +90,16 @@ private:
 
     bool Step();
     void Fail(const std::string &reason);
-    void Payload(const std::string &data);
+    void Payload(std::string &data);
+    struct Kind                                     // of messages, by class and number
+    {
+        const std::string *name;
+        long number;
+        unsigned long *count;                       // in m_counts
+        int what, factory;
+    };
+    enum { OTHER, FORWARD, REGISTER_OWNER, LOAD_IMAGE, LOAD_SOUND };
+    Kind *GetKind(const std::string &name, long number);
     bool Batches(const std::string &last);
     bool Batch(const std::string &data);
     bool Message(const char *p, size_t size, int depth);
@@ -108,7 +118,7 @@ private:
     SplashSink *m_sinks[SINKS];
     bool m_big, m_hello;
     State m_state;
-    std::string m_in;
+    std::string m_in, m_payload;                    // m_payload: the buffer that is arriving
     size_t m_pos;                                   // consumed part of m_in
     unsigned long m_context, m_broker;              // ours; the broker class
     unsigned long m_bufferId, m_bufferFlags, m_bufferSize;
@@ -120,6 +130,8 @@ private:
     // Who wants to know when a data buffer is not needed any more: object, context
     std::map<unsigned long, std::pair<unsigned long, unsigned long> > m_owners;
     Counts m_counts;
+    enum { KINDS = 127 };
+    Kind m_kinds[KINDS];                            // the last ones used
 };
 
 #endif

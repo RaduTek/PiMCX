@@ -87,7 +87,7 @@ public:
         Send("Xenon::XeDevice", 4, 0, N(90) + N(color) + F(0) + F(0) + F(-1) + F(-1));
         Send("Visual", 23, visual, N(90));
     }
-    void Image(unsigned long id, unsigned long w, unsigned long h, const string &data)
+    void Image(unsigned long id, unsigned long w, unsigned long h, string data)
     {
         string m = string(12, '\0') + N(id) + N(5) + N(w) + N(h) + N(w) + N(h) + N(w * 4) + N(0x00208888) + N(0) + N(0);
         scene.OnCreate(id, R "Surface");

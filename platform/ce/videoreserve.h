@@ -7,7 +7,7 @@
 // The decoder's buffers have to be in one piece each, 3 MB for a 1080p picture. After some
 // scrolling through pictures the free memory is in small pieces, and no video plays any more,
 // even with 70 MB free. So the program takes such blocks when it starts, and gives them back
-// just before a video is opened.
+// just before a video is opened. vchiq.dll keeps them for the decoder (registry KeepMemory).
 //
 #ifndef PIMCX_VIDEORESERVE_H
 #define PIMCX_VIDEORESERVE_H

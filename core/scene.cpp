@@ -12,6 +12,8 @@
 #include <algorithm>
 #include "scene.h"
 
+#pragma optimize("t", on)                   // see raster.cpp
+
 using std::string;
 using std::vector;
 
@@ -30,16 +32,20 @@ enum { VISUAL = 1, BUILDER, GRADIENT, SURFACE, ANIMATION };
 
 // Destroying an ID does not end an object that the scene still uses: a visual
 // keeps the surfaces it draws, a running animation its visual
+struct SceneVisual;
+
 struct SceneObject
 {
     SceneObject(int t) : type(t), refs(1), id(0) {}
     virtual ~SceneObject() {}
     void AddRef() { refs++; }
     void Release() { if (--refs == 0) delete this; }
+    void TouchUsers();
 
     int type;
     long refs;
     unsigned long id;
+    vector<SceneVisual *> users;            // surface, gradient: the visuals that draw it, once for every time
 };
 
 struct SceneGradient : SceneObject
@@ -65,11 +71,11 @@ struct SceneSurface : SceneObject
     void Set(RasterImage *i)
     {
         if (image != NULL) {
-            *total -= image->pixels.size() * 4;
+            *total -= (size_t)image->width * image->height * 4;
             image->Release();
         }
         image = i;
-        if (i != NULL) *total += i->pixels.size() * 4;
+        if (i != NULL) *total += (size_t)i->width * i->height * 4;
     }
 
     RasterImage *image;
@@ -120,6 +126,18 @@ struct SceneMatrix
         }
         return r;
     }
+    // The same for an inner one that only scales and moves
+    SceneMatrix Times(float sx, float sy, float sz, float x, float y, float z) const
+    {
+        SceneMatrix r;
+        for (int i = 0; i < 3; i++) {
+            r.m[i][0] = m[i][0] * sx;
+            r.m[i][1] = m[i][1] * sy;
+            r.m[i][2] = m[i][2] * sz;
+            r.m[i][3] = m[i][0] * x + m[i][1] * y + m[i][2] * z + m[i][3];
+        }
+        return r;
+    }
 
     float m[3][4];
 };
@@ -128,18 +146,45 @@ struct SceneVisual : SceneBuilder
 {
     SceneVisual() : SceneBuilder(VISUAL), parent(NULL), x(0), y(0), z(0), width(0), height(0), scaleX(1),
         scaleY(1), scaleZ(1), centerX(0), centerY(0), offsetX(0), offsetY(0), offsetZ(0), alpha(1), layer(0),
-        visible(true)
+        visible(true), sorted(false), changed(true), dirty(true), kept(0), keptStart(0), keptCount(0)
     {
         rotation[0] = rotation[1] = rotation[2] = 0;
         rotation[3] = 1;
         color[0] = color[1] = color[2] = color[3] = 1;
     }
-    ~SceneVisual() { Orphan(); }
+    ~SceneVisual()
+    {
+        Orphan();
+        SetContent(NULL);
+    }
+    // It looks different now, and with it a part of all that it is in
+    void Touch()
+    {
+        changed = true;
+        for (SceneVisual *v = this; v != NULL; v = v->parent) v->dirty = true;
+    }
+    // Takes the operations out of the builder
+    void SetContent(SceneBuilder *builder)
+    {
+        size_t i;
+        for (i = 0; i < operations.size(); i++) {
+            if (operations[i].object == NULL) continue;
+            vector<SceneVisual *> &list = operations[i].object->users;
+            list.erase(std::find(list.begin(), list.end(), this));
+        }
+        Empty();
+        if (builder != NULL) operations.swap(builder->operations);
+        for (i = 0; i < operations.size(); i++)
+            if (operations[i].object != NULL) operations[i].object->users.push_back(this);
+        Touch();
+    }
     void Detach()
     {
         SceneVisual *old = parent;
         if (old == NULL) return;
         parent = NULL;
+        old->sorted = false;
+        old->Touch();
         old->children.erase(std::find(old->children.begin(), old->children.end(), this));
         Release();
     }
@@ -151,10 +196,28 @@ struct SceneVisual : SceneBuilder
             children[i]->Release();
         }
         children.clear();
+        sorted = false;
+        Touch();
     }
+    // From back to front, by layer
+    const vector<SceneVisual *> &Order() const
+    {
+        size_t i;
+        if (!sorted) {
+            sorted = true;
+            order.clear();
+            for (i = 1; i < children.size() && children[i]->layer == children[0]->layer; i++) {}
+            if (i < children.size()) {
+                order = children;
+                std::stable_sort(order.begin(), order.end(), Behind);
+            }
+        }
+        return order.empty() ? children : order;
+    }
+    static bool Behind(const SceneVisual *a, const SceneVisual *b) { return a->layer < b->layer; }
 
     SceneVisual *parent;
-    vector<SceneVisual *> children;         // from back to front
+    vector<SceneVisual *> children;         // in the same layer from back to front
     float x, y, z, width, height, scaleX, scaleY, scaleZ;
     float centerX, centerY;                 // centre of scaling and rotation: part of
     float offsetX, offsetY, offsetZ;        // the size, plus pixels
@@ -163,7 +226,19 @@ struct SceneVisual : SceneBuilder
     float alpha;
     unsigned long layer;
     bool visible;
+    mutable bool sorted;                    // order is valid; empty: as children
+    mutable vector<SceneVisual *> order;
+    // For Collect: what has not changed is taken from the list of the frame before
+    mutable bool changed;                   // this visual, not only something in it
+    mutable bool dirty;                     // this visual or something in it
+    mutable unsigned long kept;             // frame that has its items at keptStart; 0: none
+    mutable size_t keptStart, keptCount;
 };
+
+void SceneObject::TouchUsers()
+{
+    for (size_t i = 0; i < users.size(); i++) users[i]->Touch();
+}
 
 enum { LINEAR, SINE, COSINE, SCURVE, EXPONENTIAL, LOGARITHMIC, EASEIN, EASEOUT, BEZIER };
 
@@ -244,7 +319,7 @@ static void ReadRotation(const SplashArgs &args, size_t pos, float *rotation)
 
 Scene::Scene()
     : m_splash(NULL), m_host(NULL), m_workers(NULL), m_overlay(NULL), m_root(NULL), m_eye(4), m_background(0xFF000000u), m_drawnBackground(0), m_now(0),
-      m_videoWidth(0), m_videoHeight(0), m_imageBytes(0)
+      m_videoWidth(0), m_videoHeight(0), m_imageBytes(0), m_used(0), m_all(true), m_overlaid(false), m_frame(1), m_blocked(0)
 {
 }
 
@@ -274,6 +349,7 @@ void Scene::Clear()
     m_objects.clear();
     if (m_root != NULL) m_root->Release();
     m_root = NULL;
+    m_all = true;
     m_items.clear();
     m_last.clear();
 }
@@ -352,7 +428,7 @@ void Scene::OnDestroy(unsigned long id)
     object->Release();
 }
 
-void Scene::OnImage(const SplashArgs &args, const string &data)
+void Scene::OnImage(const SplashArgs &args, string &data)
 {
     // surface, buffer, size with border, original size, bytes per row, format, position
     SceneSurface *surface = static_cast<SceneSurface *>(Find(args.Get(0), SURFACE));
@@ -375,10 +451,11 @@ void Scene::OnImage(const SplashArgs &args, const string &data)
     image->width = (int)width;
     image->height = (int)height;
     image->opaque = true;
-    image->pixels.resize(width * height);
+    image->movable = true;
+    image->pixels.Take(data);                                       // and convert them in place
     for (y = 0; y < height; y++) {
         unsigned int *out = &image->pixels[y * width];
-        p = (const unsigned char *)data.data() + y * stride;
+        p = (const unsigned char *)&image->pixels[0] + y * stride;  // never behind out
         for (x = 0; x < width; x++, p += 4) {
             // 0xAARRGGBB in the byte order of the messages; not premultiplied
             b = p[big ? 3 : 0];
@@ -394,7 +471,9 @@ void Scene::OnImage(const SplashArgs &args, const string &data)
             out[x] = (a << 24) | (r << 16) | (g << 8) | b;
         }
     }
+    image->pixels.Cut(width * height);
     surface->Set(image);
+    surface->TouchUsers();
 }
 
 void Scene::OnMessage(const string &name, long number, unsigned long subject, const SplashArgs &args)
@@ -461,6 +540,7 @@ void Scene::OnMessage(const string &name, long number, unsigned long subject, co
         } else if (number == 2 || number == 3 || number == 13) Unknown(name, number);
     } else if (name == CLASS_PREFIX "DynamicSurfaceFactory") {
         if (number != 1) return;        // CreateVideoInstance: number, context, device, surface, pool
+        m_all = true;
         target = Find(args.Get(12), SURFACE);
         if (target != NULL) static_cast<SceneSurface *>(target)->playback = true;
         if (m_pools.find(args.Get(16)) == m_pools.end()) return;
@@ -475,6 +555,7 @@ void Scene::OnMessage(const string &name, long number, unsigned long subject, co
         animation->target = target;
         animation->property = number;
     } else if (name == CLASS_PREFIX "Xenon::HostWindow") {
+        m_all = true;
         if (number == 0) m_background = args.Get(0);
         else if (number == 1) {     // SetPerspectiveSettings: nearest plane, eye
             m_eye = (float)fabs(args.Float(4));
@@ -487,6 +568,7 @@ void Scene::OnMessage(const string &name, long number, unsigned long subject, co
             m_root = static_cast<SceneVisual *>(target);
         } else if (number == 7) Unknown(name, number);
     } else if (name == CLASS_PREFIX "VideoPool") {
+        m_all = true;
         if (number == 1) {
             target = Find(args.Get(0), SURFACE);
             if (target != NULL) static_cast<SceneSurface *>(target)->video = true;
@@ -514,7 +596,9 @@ void Scene::CursorMessage(long number, const SplashArgs &args)
     list = number == 0 ? &m_cursorShow : &m_cursorHide;
     for (i = 0; i < m_cursorVisuals.size() && number == 0; i++) {
         object = Find(m_cursorVisuals[i], VISUAL);
-        if (object != NULL) static_cast<SceneVisual *>(object)->visible = true;
+        if (object == NULL) continue;
+        static_cast<SceneVisual *>(object)->visible = true;
+        static_cast<SceneVisual *>(object)->Touch();
     }
     // The animations of the other direction would work against these
     for (i = 0; i < (number == 0 ? m_cursorHide : m_cursorShow).size(); i++) {
@@ -530,11 +614,11 @@ void Scene::CursorMessage(long number, const SplashArgs &args)
 void Scene::VisualMessage(SceneVisual *v, long number, const SplashArgs &args)
 {
     SceneVisual *parent, *sibling, *up;
-    SceneBuilder *builder;
     vector<SceneVisual *>::iterator at;
     unsigned long color;
     long order;
 
+    if (number != 0) v->Touch();
     switch (number) {
     case 0:         // ChangeDataBits: only for the application
     case 26:        // Create
@@ -553,6 +637,8 @@ void Scene::VisualMessage(SceneVisual *v, long number, const SplashArgs &args)
             if (at != parent->children.end() && order == 1) ++at;
         }
         parent->children.insert(at, v);
+        parent->sorted = false;
+        parent->Touch();
         v->parent = parent;
         v->AddRef();
         break;
@@ -565,6 +651,10 @@ void Scene::VisualMessage(SceneVisual *v, long number, const SplashArgs &args)
         break;
     case 8:
         v->layer = args.Get(0);
+        if (v->parent != NULL) {
+            v->parent->sorted = false;
+            v->parent->Touch();
+        }
         break;
     case 10:        // SetRotation: axis, angle
         ReadRotation(args, 0, v->rotation);
@@ -593,9 +683,7 @@ void Scene::VisualMessage(SceneVisual *v, long number, const SplashArgs &args)
         v->z = args.Float(8);
         break;
     case 23:        // SetContent: takes the operations out of the builder
-        v->Empty();
-        builder = static_cast<SceneBuilder *>(Find(args.Get(0), BUILDER));
-        if (builder != NULL) v->operations.swap(builder->operations);
+        v->SetContent(static_cast<SceneBuilder *>(Find(args.Get(0), BUILDER)));
         break;
     case 24:
         v->visible = args.Get(0) != 0;
@@ -611,6 +699,7 @@ void Scene::GradientMessage(SceneGradient *g, long number, const SplashArgs &arg
     SceneGradient::Stop stop;
     SceneOperation op;
 
+    if (number > 2) g->TouchUsers();
     switch (number) {
     case 0:         // Pop: ends Push, usually in another visual
     case 1:         // Push: for everything that is drawn from here on
@@ -837,9 +926,9 @@ void Scene::Apply(SceneAnimation *a, float seconds)
 {
     SceneVisual *v = static_cast<SceneVisual *>(a->target);
     const vector<SceneKeyframe> &keys = a->run;
-    float value[4], t;
+    float value[4], before[4], t;
     size_t i = 0;
-    int k;
+    int k, count = Current(a, before);
 
     while (i + 1 < keys.size() && seconds >= keys[i + 1].time) i++;
     memcpy(value, keys[i].value, sizeof(value));
@@ -852,6 +941,9 @@ void Scene::Apply(SceneAnimation *a, float seconds)
             value[k] += (keys[i + 1].value[k] - value[k]) * t;
         }
     }
+    if (memcmp(value, before, count * sizeof(float)) == 0) return;      // a pause between two movements
+    if (a->property == 3 || a->property == 4) a->target->TouchUsers();
+    else v->Touch();
     switch (a->property) {
     case 3: memcpy(static_cast<SceneGradient *>(a->target)->mask, value, sizeof(value)); break;
     case 4: static_cast<SceneGradient *>(a->target)->offset = value[0]; break;
@@ -911,19 +1003,11 @@ bool Scene::Tick(unsigned long ms)
     }
     for (i = 0; i < m_cursorVisuals.size() && wasHiding && !hiding; i++) {
         object = Find(m_cursorVisuals[i], VISUAL);
-        if (object != NULL) static_cast<SceneVisual *>(object)->visible = false;
+        if (object == NULL) continue;
+        static_cast<SceneVisual *>(object)->visible = false;
+        static_cast<SceneVisual *>(object)->Touch();
     }
     return !m_playing.empty();
-}
-
-static bool Behind(const SceneVisual *a, const SceneVisual *b)
-{
-    return a->layer < b->layer;
-}
-
-static bool Earlier(const RasterGradient::Point &a, const RasterGradient::Point &b)
-{
-    return a.position < b.position;
 }
 
 static unsigned long ToColor(const float *c)
@@ -971,39 +1055,65 @@ static bool Project(const SceneMatrix &space, const RasterRect &screen, float ey
     return true;
 }
 
-// Adds what a visual and its children draw to m_items, from back to front
-void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha, vector<RasterGradient> *gradients,
-    int depth)
+// A new item at the end. Those of an earlier picture are used again with their memory.
+RasterItem &Scene::NewItem()
 {
-    size_t i, k, before = gradients->size();
+    if (m_used < m_items.size()) m_items[m_used].Reset();
+    else m_items.push_back(RasterItem());
+    return m_items[m_used++];
+}
+
+// Adds what a visual and its children draw to m_items, from back to front.
+// same: nothing has changed in what it is in since the frame before
+void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha, vector<RasterGradient> *gradients,
+    int depth, bool same)
+{
+    size_t i, k, before = gradients->size(), start = m_used;
+    unsigned long blocked = m_blocked;
+    bool plain = m_pushed.empty();
     RasterMatrix matrix, inverse;
     SceneMatrix space;
     float cx, cy, c, s, low, high;
     const float *axis = v->rotation + 1;
     bool hidden, seen;
-    vector<SceneVisual *> sorted;
-    const vector<SceneVisual *> *children = &v->children;
-    const RasterItem none;
 
     alpha *= v->alpha;
     if (!v->visible || alpha <= 0.001f || depth > MAX_TREE) return;
+    if (v->changed) same = false;
+    if (same && !v->dirty && plain && v->kept == m_frame - 1) {
+        for (i = 0; i < v->keptCount; i++) {
+            const RasterItem &old = m_last[v->keptStart + i];
+            if (m_used < m_items.size()) m_items[m_used] = old;
+            else m_items.push_back(old);
+            m_used++;
+        }
+        v->kept = m_frame;
+        v->keptStart = start;
+        return;
+    }
+    v->changed = v->dirty = false;
     cx = v->width * v->centerX + v->offsetX;
     cy = v->height * v->centerY + v->offsetY;
-    c = v->rotation[0] == 0 ? 1 : (float)cos(v->rotation[0]);
-    s = v->rotation[0] == 0 ? 0 : (float)sin(v->rotation[0]);
-    space.m[0][0] = (c + axis[0] * axis[0] * (1 - c)) * v->scaleX;
-    space.m[1][0] = (axis[0] * axis[1] * (1 - c) + axis[2] * s) * v->scaleX;
-    space.m[2][0] = (axis[0] * axis[2] * (1 - c) - axis[1] * s) * v->scaleX;
-    space.m[0][1] = (axis[0] * axis[1] * (1 - c) - axis[2] * s) * v->scaleY;
-    space.m[1][1] = (c + axis[1] * axis[1] * (1 - c)) * v->scaleY;
-    space.m[2][1] = (axis[1] * axis[2] * (1 - c) + axis[0] * s) * v->scaleY;
-    space.m[0][2] = (axis[0] * axis[2] * (1 - c) + axis[1] * s) * v->scaleZ;
-    space.m[1][2] = (axis[1] * axis[2] * (1 - c) - axis[0] * s) * v->scaleZ;
-    space.m[2][2] = (c + axis[2] * axis[2] * (1 - c)) * v->scaleZ;
-    space.m[0][3] = v->x + cx - (space.m[0][0] * cx + space.m[0][1] * cy + space.m[0][2] * v->offsetZ);
-    space.m[1][3] = v->y + cy - (space.m[1][0] * cx + space.m[1][1] * cy + space.m[1][2] * v->offsetZ);
-    space.m[2][3] = v->z + v->offsetZ - (space.m[2][0] * cx + space.m[2][1] * cy + space.m[2][2] * v->offsetZ);
-    space = parent.Times(space);
+    if (v->rotation[0] == 0) {
+        space = parent.Times(v->scaleX, v->scaleY, v->scaleZ, v->x + cx - v->scaleX * cx, v->y + cy - v->scaleY * cy,
+            v->z + v->offsetZ - v->scaleZ * v->offsetZ);
+    } else {
+        c = (float)cos(v->rotation[0]);
+        s = (float)sin(v->rotation[0]);
+        space.m[0][0] = (c + axis[0] * axis[0] * (1 - c)) * v->scaleX;
+        space.m[1][0] = (axis[0] * axis[1] * (1 - c) + axis[2] * s) * v->scaleX;
+        space.m[2][0] = (axis[0] * axis[2] * (1 - c) - axis[1] * s) * v->scaleX;
+        space.m[0][1] = (axis[0] * axis[1] * (1 - c) - axis[2] * s) * v->scaleY;
+        space.m[1][1] = (c + axis[1] * axis[1] * (1 - c)) * v->scaleY;
+        space.m[2][1] = (axis[1] * axis[2] * (1 - c) + axis[0] * s) * v->scaleY;
+        space.m[0][2] = (axis[0] * axis[2] * (1 - c) + axis[1] * s) * v->scaleZ;
+        space.m[1][2] = (axis[1] * axis[2] * (1 - c) - axis[0] * s) * v->scaleZ;
+        space.m[2][2] = (c + axis[2] * axis[2] * (1 - c)) * v->scaleZ;
+        space.m[0][3] = v->x + cx - (space.m[0][0] * cx + space.m[0][1] * cy + space.m[0][2] * v->offsetZ);
+        space.m[1][3] = v->y + cy - (space.m[1][0] * cx + space.m[1][1] * cy + space.m[1][2] * v->offsetZ);
+        space.m[2][3] = v->z + v->offsetZ - (space.m[2][0] * cx + space.m[2][1] * cy + space.m[2][2] * v->offsetZ);
+        space = parent.Times(space);
+    }
     seen = Project(space, m_screen, m_eye, &matrix);
 
     for (i = 0; i < v->operations.size(); i++) {
@@ -1012,6 +1122,7 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
             const SceneGradient *g = static_cast<const SceneGradient *>(op.object);
             RasterGradient fade;
             RasterGradient::Point point;
+            if (op.stack != 0) m_blocked++;             // others depend on it
             if (op.stack < 0) {
                 for (k = m_pushed.size(); k-- > 0; ) if (m_pushed[k].first == g) m_pushed.erase(m_pushed.begin() + k);
                 continue;
@@ -1027,9 +1138,9 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
                 point.position = g->stops[k].position;
                 if (g->stops[k].relative == 1) point.position += g->vertical ? v->height : v->width;
                 point.value = g->stops[k].value;
-                fade.points.push_back(point);
+                fade.points.Insert(point);
             }
-            std::stable_sort(fade.points.begin(), fade.points.end(), Earlier);
+            if (g->stops.size() > RasterGradient::Points::MAX) Unknown(CLASS_PREFIX "Gradient with many stops", 0);
             // The mask weakens the effect: 0 = none. Red stands for all colours.
             for (int part = 0; part < 2; part++) {
                 float strength = g->mask[part == 0 ? 3 : 0];
@@ -1043,18 +1154,17 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
             continue;
         }
         if (!seen) continue;
-        m_items.push_back(none);
-        RasterItem &item = m_items.back();
+        RasterItem &item = NewItem();
         item.matrix = matrix;
         item.x = op.x;
         item.y = op.y;
         item.width = op.width == ALL ? v->width : op.width;
         item.height = op.height == ALL ? v->height : op.height;
         item.color = ToColor(v->color);
-        item.alpha = (float)floor(alpha * 256 + 0.5f) / 256;    // smaller steps are not visible
+        item.alpha = (float)RasterFloor(alpha * 256 + 0.5f) / 256;    // smaller steps are not visible
         item.Prepare(m_screen);
         if (item.bounds.Empty()) {
-            m_items.pop_back();
+            m_used--;
             continue;
         }
         hidden = false;
@@ -1066,7 +1176,7 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
             else if (low < 1) item.gradients.push_back(fade);
         }
         if (hidden) {
-            m_items.pop_back();
+            m_used--;
             continue;
         }
         if (op.object == NULL) {
@@ -1074,6 +1184,7 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
         } else {
             const SceneSurface *surface = static_cast<const SceneSurface *>(op.object);
             if (surface->video) {
+                m_blocked++;                            // m_videoArea
                 item.hole = surface->playback && m_videoWidth != 0;
                 if (item.hole) {
                     const RasterRect &b = item.bounds;
@@ -1090,7 +1201,7 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
                 item.color = Multiply(item.color, surface->empty);
             }
             else if (surface->image == NULL) {
-                m_items.pop_back();
+                m_used--;
                 continue;
             } else {
                 item.SetImage(surface->image);
@@ -1104,8 +1215,8 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
                     float w = item.width, h = item.height, left = op.srcX, right = op.srcWidth, top = op.srcY;
                     float bottom = op.srcHeight, sx[4], sy[4], dx[4], dy[4], f;
                     int gx, gy;
-                    RasterItem whole = item;
-                    m_items.pop_back();
+                    m_whole = item;
+                    m_used--;
                     if (left + right > iw || top + bottom > ih) {
                         Unknown(CLASS_PREFIX "Surface with borders larger than the image", 0);
                         continue;
@@ -1117,7 +1228,10 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
                     sy[0] = 0; sy[1] = top; sy[2] = ih - bottom; sy[3] = ih;
                     dy[0] = 0; dy[1] = top * f; dy[2] = h - bottom * f; dy[3] = h;
                     for (gy = 0; gy < 3; gy++) for (gx = 0; gx < 3; gx++) {
-                        RasterItem part = whole;
+                        if (dx[gx + 1] - dx[gx] <= 0 || dy[gy + 1] - dy[gy] <= 0 || sx[gx + 1] - sx[gx] <= 0 ||
+                            sy[gy + 1] - sy[gy] <= 0) continue;
+                        RasterItem &part = NewItem();
+                        part = m_whole;
                         part.srcX = sx[gx];
                         part.srcWidth = sx[gx + 1] - sx[gx];
                         part.srcY = sy[gy];
@@ -1126,25 +1240,28 @@ void Scene::Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha
                         part.width = dx[gx + 1] - dx[gx];
                         part.y = op.y + dy[gy];
                         part.height = dy[gy + 1] - dy[gy];
-                        if (part.width > 0 && part.height > 0 && part.srcWidth > 0 && part.srcHeight > 0)
-                            m_items.push_back(part);
+                        part.Prepare(m_screen);
+                        if (part.bounds.Empty()) m_used--;
                     }
+                    m_whole.SetImage(NULL);
                     continue;
                 }
+                item.PrepareImage(m_screen);
+                if (item.bounds.Empty()) m_used--;
             }
         }
     }
 
-    for (i = 1; i < v->children.size(); i++) {
-        if (v->children[i]->layer != v->children[0]->layer) {
-            sorted = v->children;
-            std::stable_sort(sorted.begin(), sorted.end(), Behind);
-            children = &sorted;
-            break;
+    if (!v->children.empty()) {
+        const vector<SceneVisual *> &children = v->Order();
+        for (i = 0; i < children.size(); i++) {
+            Collect(children[i], space, alpha, gradients, depth + 1, same);
         }
     }
-    for (i = 0; i < children->size(); i++) Collect((*children)[i], space, alpha, gradients, depth + 1);
     gradients->resize(before);
+    v->kept = plain && m_blocked == blocked ? m_frame : 0;
+    v->keptStart = start;
+    v->keptCount = m_used - start;
 }
 
 static void AddArea(vector<RasterRect> *areas, RasterRect r)
@@ -1227,15 +1344,20 @@ void Scene::MakeItems(int width, int height)
     vector<RasterGradient> gradients;
     size_t i, n;
 
+    if (!(m_screen == screen)) m_all = true;
     m_last.swap(m_items);
-    m_items.clear();
+    m_used = 0;
+    m_frame++;
     m_screen = screen;
     m_pushed.clear();
     m_videoArea = m_videoSource = RasterRect();
-    if (m_root != NULL) Collect(m_root, SceneMatrix(), 1, &gradients, 0);
+    if (m_root != NULL) Collect(m_root, SceneMatrix(), 1, &gradients, 0, !m_all);
+    m_all = false;
+    m_items.resize(m_used);
     if (m_overlay != NULL) m_overlay->Add(&m_items, width, height);
-    n = 0;
-    for (i = 0; i < m_items.size(); i++) {
+    m_overlaid = m_items.size() > m_used;
+    n = m_used;                             // the overlay's
+    for (i = n; i < m_items.size(); i++) {
         m_items[i].Prepare(screen);
         if (m_items[i].bounds.Empty()) continue;
         if (n != i) m_items[n] = m_items[i];
@@ -1248,11 +1370,16 @@ bool Scene::Layout(int width, int height)
 {
     bool same;
 
+    // Nothing has happened: no need to look at every object
+    if (!m_all && (m_root == NULL || !m_root->dirty) && m_screen == RasterRect(0, 0, width, height)) {
+        m_extra.clear();
+        if (m_overlay != NULL) m_overlay->Add(&m_extra, width, height);
+        if (m_extra.empty() && !m_overlaid) return false;
+    }
     MakeItems(width, height);
     same = m_background == m_drawnBackground && m_items == m_last;
     m_drawnBackground = m_background;
-    m_last.clear();
-    return !same;
+    return !same;                           // m_last stays: the next picture uses its memory again
 }
 
 void Scene::Render(RasterFrame *frame)

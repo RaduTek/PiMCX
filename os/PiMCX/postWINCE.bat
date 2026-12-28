@@ -6,4 +6,6 @@ rem that needs windows starts.
 set BSP_NOTOUCH=1
 rem Boot picture without the loading bar
 set BSP_NOSPLASHBAR=1
+rem Pi 1: a 1080p video and menus in 1080p do not fit into the BSP's 96 MB
+if /i "%_TGTPLAT%"=="raspi1" set BSP_GPUMEM=112
 goto :EOF

@@ -332,6 +332,7 @@ void UiPlane::Run()
     DWORD due = GetTickCount(), now, wait;
 
     if (m_ready != NULL) {
+        if (m_compare != 0) m_render.KeepPixels();
         m_gl = m_render.Open(m_window, m_frame.width, m_frame.height);
         m_glError = m_render.Error();
         SetEvent(m_ready);

@@ -26,6 +26,10 @@ using std::string;
 #define LOW_MS          150                 // it has run out
 #define FILL_LIMIT_MS   20000               // then it starts with what there is
 #define WIND_LEAD_MS    300                 // RTSP, other speeds: the PC sends 0.2 s ahead
+#define ENOUGH_BYTES    (256 * 1024 * 1024) // from here on LimitBuffers does nothing
+#define MOST_BYTES      (6 * 1024 * 1024) // it plays with 1 MB, too
+#define LEAST_BUFFERS   8
+#define UNLIMITED       10000               // the source's 4 KB blocks, made when needed
 #define UNITS           10000               // per ms in DirectShow's times
 
 template <class T> static void Drop(T **p)
@@ -327,6 +331,7 @@ bool GraphPlayer::Finish()
         m_height = m_yuv.Height();
     }
     m_codedWidth = m_width;
+    LimitBuffers();
     if (m_width > 0) VideoReserveGive();    // the decoder takes its buffers with Pause
     if (m_rtsp) {
         m_duration = m_feed.DurationMs();
@@ -399,6 +404,72 @@ static void GuidText(const GUID &g, char *text)
     } else sprintf(text, "%08lX-%04X-%04X", g.Data1, g.Data2, g.Data3);
 }
 
+// The buffers between two filters, as " (count x size KB)"; empty if there are none
+static void BufferText(IPin *input, char *text)
+{
+    IMemInputPin *memory = NULL;
+    IMemAllocator *allocator = NULL;
+    ALLOCATOR_PROPERTIES p;
+
+    text[0] = 0;
+    if (FAILED(input->QueryInterface(IID_IMemInputPin, (void **)&memory))) return;
+    if (SUCCEEDED(memory->GetAllocator(&allocator)) && allocator != NULL) {
+        memset(&p, 0, sizeof(p));
+        if (SUCCEEDED(allocator->GetProperties(&p)) && p.cBuffers > 0) sprintf(text, " (%ld x %ld KB)", p.cBuffers, (p.cbBuffer + 1023) / 1024);
+        allocator->Release();
+    }
+    memory->Release();
+}
+
+// CE's MP4 splitter makes every buffer as large as the largest frame of the file, and as many
+// as for two seconds: 49 of 388 KB with one 1080p video. With 256 MB of memory that leaves
+// too little for the menus.
+void GraphPlayer::LimitBuffers()
+{
+    IEnumFilters *filters = NULL;
+    IBaseFilter *filter;
+    IEnumPins *pins;
+    IPin *pin;
+    IMemInputPin *memory;
+    IMemAllocator *allocator;
+    ALLOCATOR_PROPERTIES p, actual;
+    MEMORYSTATUS status;
+    long count;
+    HRESULT hr;
+
+    status.dwLength = sizeof(status);
+    GlobalMemoryStatus(&status);
+    if (status.dwTotalPhys >= ENOUGH_BYTES || FAILED(m_graph->EnumFilters(&filters))) return;
+    while (filters->Next(1, &filter, NULL) == S_OK) {
+        if (SUCCEEDED(filter->EnumPins(&pins))) {
+            while (pins->Next(1, &pin, NULL) == S_OK) {
+                memory = NULL;
+                allocator = NULL;
+                if (SUCCEEDED(pin->QueryInterface(IID_IMemInputPin, (void **)&memory))) {
+                    if (SUCCEEDED(memory->GetAllocator(&allocator)) && allocator != NULL) {
+                        memset(&p, 0, sizeof(p));
+                        hr = allocator->GetProperties(&p);
+                        if (SUCCEEDED(hr) && p.cbBuffer > 0 && p.cBuffers < UNLIMITED && p.cBuffers > MOST_BYTES / p.cbBuffer && p.cBuffers > LEAST_BUFFERS) {
+                            count = p.cBuffers;
+                            p.cBuffers = MOST_BYTES / p.cbBuffer;
+                            if (p.cBuffers < LEAST_BUFFERS) p.cBuffers = LEAST_BUFFERS;
+                            hr = allocator->SetProperties(&p, &actual);
+                            Log("%s%ld buffers of %ld KB instead of %ld (0x%08lX)", FAILED(hr) ? "ERROR not " : "", p.cBuffers,
+                                (p.cbBuffer + 1023) / 1024, count, hr);
+                        }
+                        allocator->Release();
+                    }
+                    memory->Release();
+                }
+                pin->Release();
+            }
+            pins->Release();
+        }
+        filter->Release();
+    }
+    filters->Release();
+}
+
 void GraphPlayer::LogGraph()
 {
     IEnumFilters *filters = NULL;
@@ -409,7 +480,7 @@ void GraphPlayer::LogGraph()
     PIN_INFO info;
     FILTER_INFO name;
     AM_MEDIA_TYPE type, *offered;
-    char major[40], sub[40];
+    char major[40], sub[40], buffers[40];
     HRESULT hr;
 
     if (m_graph == NULL || FAILED(m_graph->EnumFilters(&filters))) return;
@@ -426,11 +497,12 @@ void GraphPlayer::LogGraph()
                     memset(&type, 0, sizeof(type));
                     hr = pin->ConnectedTo(&other);
                     if (other != NULL) {
+                        BufferText(other, buffers);
                         other->Release();
                         if (info.dir == PINDIR_OUTPUT && SUCCEEDED(pin->ConnectionMediaType(&type))) {
                             GuidText(type.majortype, major);
                             GuidText(type.subtype, sub);
-                            Log("  out %.40ls: %s, %s", info.achName, major, sub);
+                            Log("  out %.40ls: %s, %s%s", info.achName, major, sub, buffers);
                             if (type.pbFormat != NULL) CoTaskMemFree(type.pbFormat);
                             if (type.pUnk != NULL) type.pUnk->Release();
                         }

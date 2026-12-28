@@ -62,5 +62,7 @@ To update, replace `kernel7.img` (Pi 3) or `kernel.img` (Pi 1). The registry is 
 - `files\splash.bmp` (24 bits per pixel, on black) takes the place of the BSP's `splash_logo.24.bmp` in the release folder.
   `uipreview -splash` makes it: at 1920 x 1080 the logo is where the app's start screen has it. `postWINCE.bat` sets the BSP's
   `BSP_NOSPLASHBAR`, which leaves the loading bar out.
+- Pi 1: `postWINCE.bat` sets `BSP_GPUMEM=112` (MB for the VideoCore), and `OSDesign.reg` the `KeepMemory` of `vchiq.dll`; see
+  "Memory on a Pi 1" in `app/README.md`.
 - `OSDesign.dat` puts `PiMCXSetup.exe` on the card: the BSP's `mksdcard.ps1` copies the files listed there.
 - `design.conf` tells the bench when the image is up.

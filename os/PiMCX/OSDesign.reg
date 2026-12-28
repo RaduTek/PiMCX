@@ -8,6 +8,11 @@
     "Launch70"="pimcx.exe"
     "Depend70"=hex:14,00,1e,00
 
+; The memory of a 1080p video stays with the driver, which would not find blocks of this
+; size again on a Pi 1 (videoreserve.cpp): 11 of 3060 KB and 10 of 768 KB
+[HKEY_LOCAL_MACHINE\Drivers\BuiltIn\VCHIQ]
+    "KeepMemory"=dword:a17c
+
 ; CE's own default is 60 %
 [HKEY_CURRENT_USER\ControlPanel\Volume]
     "Volume"=dword:ffffffff

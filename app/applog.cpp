@@ -90,7 +90,7 @@ void LogLoad(void)
     static CLOSESNAPSHOT s_closeSnapshot;
     static WALK s_walkFirst, s_walkNext;
     static DWORD s_last, s_cpus, s_idle[MAX_CPUS], s_ids[MAX_THREADS], s_used[MAX_THREADS], s_mainThread;
-    static BOOL s_fReady;
+    static BOOL s_fReady, s_fSeen[MAX_THREADS];
     DWORD now = GetTickCount(), elapsed = now - s_last, i, idle, used, part;
     FILETIME created, ended, kernel, user;
     THREADENTRY32 entry;
@@ -136,6 +136,7 @@ void LogLoad(void)
                     part = (used - s_used[i]) / 100 / elapsed;
                     s_ids[i] = entry.th32ThreadID;
                     s_used[i] = used;
+                    s_fSeen[i] = TRUE;
                     if (part >= 2) {
                         if (s_ids[i] == s_mainThread) sprintf(part_, " main %lu%%", part);
                         else if (s_ids[i] == g_plane.ThreadId()) sprintf(part_, " drawing %lu%%", part);
@@ -147,6 +148,14 @@ void LogLoad(void)
             CloseHandle(thread);
         } while (s_walkNext(list, &entry));
         s_closeSnapshot(list);
+        // Threads that have ended make room for new ones
+        for (i = used = 0; i < MAX_THREADS; i++) {
+            if (!s_fSeen[i]) continue;
+            s_fSeen[i] = FALSE;
+            s_ids[used] = s_ids[i];
+            s_used[used++] = s_used[i];
+        }
+        for (; used < MAX_THREADS; used++) s_ids[used] = s_used[used] = 0;
     }
     MEMORYSTATUS memory;
     memory.dwLength = sizeof(memory);

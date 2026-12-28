@@ -273,6 +273,9 @@ void SessionConnected(void)
 {
     s_fHidden = SetupShown();
     s_connectedTick = GetTickCount() | 1;       // never 0
+    // Received data and key presses both come as messages of this thread. While the RDP control
+    // decrypts with the same priority they pile up, and a key waits for seconds on a Pi 1.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     SetupTell(EVENT_PHASE, "", PHASE_SIGN_IN);
     if (s_session.HasCap("RUI")) SetTimer(g_hMain, TIMER_HELLO, HELLO_MS, NULL);
 }
@@ -289,6 +292,7 @@ static void SaveCompared(void)
 void SessionDisconnected(void)
 {
     s_connectedTick = 0;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     if (g_plane.Running()) {
         TakeFrames();
         g_plane.Stop();

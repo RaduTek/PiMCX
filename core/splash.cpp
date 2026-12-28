@@ -12,6 +12,8 @@
 #include <string.h>
 #include "splash.h"
 
+#pragma optimize("t", on)                   // see raster.cpp
+
 using std::string;
 
 #define PIPE_VERSION        0x00010006u
@@ -19,6 +21,7 @@ using std::string;
 #define SERVER_INFO_SIZE    36
 #define MAX_PREAMBLE        256
 #define MAX_BUFFER          (32u * 1024 * 1024)     // larger means that we lost track
+#define SPARE               3                       // RasterPixels::SPARE
 #define MAX_DEPTH           8                       // constructors in each other
 #define MESSAGE_HEADER      12                      // size, number, subject
 
@@ -95,6 +98,7 @@ void Splash::Init(SplashHost *host, bool bigEndian)
     m_hello = false;
     m_state = HANDSHAKE;
     m_in.erase();
+    m_payload.erase();
     m_pos = 0;
     m_context = m_broker = 0;
     m_bufferId = m_bufferFlags = m_bufferSize = 0;
@@ -105,6 +109,7 @@ void Splash::Init(SplashHost *host, bool bigEndian)
     m_data.clear();
     m_owners.clear();
     m_counts.clear();
+    memset(m_kinds, 0, sizeof(m_kinds));
 }
 
 unsigned long Splash::Get(const char *data) const
@@ -127,6 +132,7 @@ void Splash::Fail(const string &reason)
     if (m_state == FAILED) return;
     m_state = FAILED;
     m_in.erase();
+    string().swap(m_payload);
     m_pos = 0;
     m_host->OnSplashLog("ERROR " + reason + "; ignoring the rest");
 }
@@ -156,6 +162,7 @@ bool Splash::Step()
     size_t left = m_in.size() - m_pos, at;
     const char *p = m_in.data() + m_pos;
     unsigned long command;
+    string data;
 
     switch (m_state) {
     case HANDSHAKE:
@@ -211,18 +218,21 @@ bool Splash::Step()
             Fail("buffer of " + Hex(m_bufferSize) + " bytes");
             return false;
         }
+        // All at once: the strings of Windows CE's library have no room to grow, so that every
+        // piece of a picture would copy the ones before it, and need the memory twice
+        m_payload.reserve(m_bufferSize + SPARE);
         m_state = PAYLOAD;
         return true;
 
     case PAYLOAD:
-        if (left < m_bufferSize) return false;
-        {
-            string data(p, m_bufferSize);
-            m_pos += m_bufferSize;
-            m_state = COMMAND;
-            m_buffers++;
-            Payload(data);
-        }
+        if (left > m_bufferSize - m_payload.size()) left = m_bufferSize - m_payload.size();
+        m_payload.append(p, left);
+        m_pos += left;
+        if (m_payload.size() < m_bufferSize) return false;
+        data.swap(m_payload);
+        m_state = COMMAND;
+        m_buffers++;
+        Payload(data);
         return m_state == COMMAND;
 
     default:
@@ -230,12 +240,13 @@ bool Splash::Step()
     }
 }
 
-void Splash::Payload(const string &data)
+// Takes the contents of data
+void Splash::Payload(string &data)
 {
     if (m_bufferId != 0) {
         string &old = m_data[m_bufferId];
         m_dataBytes = m_dataBytes - old.size() + data.size();
-        old = data;
+        old.swap(data);
     } else if ((m_bufferFlags & FLAG_BATCH) != 0) {
         Batches(data);
     } else {
@@ -318,12 +329,36 @@ bool Splash::Blob(const char *p, size_t size, size_t pos, string *blob)
     return true;
 }
 
+// What to do with messages of this class and number. Comparing the names for every
+// message took a good part of the time.
+Splash::Kind *Splash::GetKind(const string &name, long number)
+{
+    Kind *k = &m_kinds[((size_t)&name / 8 + (size_t)number) % KINDS];
+    int i;
+
+    if (k->name == &name && k->number == number) return k;     // a class keeps its string
+    k->name = &name;
+    k->number = number;
+    k->count = &m_counts[std::make_pair(name, number)];
+    k->what = OTHER;
+    k->factory = -1;
+    if (number == 2 && name.size() >= 9 && name.compare(name.size() - 9, 9, "::Context") == 0) k->what = FORWARD;
+    else if (name == "DataBuffer" && number == 0) k->what = REGISTER_OWNER;
+    else if (name == CLASS_PREFIX "Rasterizer" && number == 0) k->what = LOAD_IMAGE;
+    else if (name == CLASS_PREFIX "SoundBuffer" && number == 0) k->what = LOAD_SOUND;
+    for (i = 0; i < (int)(sizeof(s_factories) / sizeof(s_factories[0])); i++)
+        if (name == s_factories[i].name && number >= s_factories[i].first && number <= s_factories[i].last) k->factory = i;
+    return k;
+}
+
 bool Splash::Message(const char *p, size_t size, int depth)
 {
+    static const string dataBuffer = "DataBuffer", unknown = "?";
     std::map<unsigned long, unsigned long>::const_iterator object;
     std::map<unsigned long, string>::iterator found;
     unsigned long subject, id;
-    string name, blob;
+    string blob, created;
+    Kind *kind;
     size_t i;
     long number;
     bool ok = true;
@@ -340,10 +375,9 @@ bool Splash::Message(const char *p, size_t size, int depth)
     // The subject is an object, or a class for its static messages
     object = m_objects.find(subject);
     found = m_classes.find(object != m_objects.end() ? object->second : subject);
-    if (found != m_classes.end()) name = found->second;
-    else if (m_data.count(subject) != 0) name = "DataBuffer";
-    else name = "?";
-    if (m_counts[std::make_pair(name, number)]++ == 0)
+    const string &name = found != m_classes.end() ? found->second : m_data.count(subject) != 0 ? dataBuffer : unknown;
+    kind = GetKind(name, number);
+    if ((*kind->count)++ == 0)
         m_host->OnSplashLog("first " + name + " " + Number(number) + ", " + Number((long)size) + " bytes");
 
     if (subject == m_broker) {
@@ -364,33 +398,38 @@ bool Splash::Message(const char *p, size_t size, int depth)
             break;
         case 2:     // CreateClass: name (UTF-16), ID
             if (size < 20 || !Blob(p, size, 12, &blob)) { ok = false; break; }
-            name.erase();
+            created.erase();
             for (i = 0; i + 1 < blob.size(); i += 2) {
                 id = Get16(blob.data() + i);
-                if (id != 0) name += id < 0x7F ? (char)id : '?';
+                if (id != 0) created += id < 0x7F ? (char)id : '?';
             }
-            m_classes[Get(p + 16)] = name;
-            m_host->OnSplashLog("class " + Hex(Get(p + 16)) + " = " + name);
+            m_classes[Get(p + 16)] = created;
+            memset(m_kinds, 0, sizeof(m_kinds));
+            m_host->OnSplashLog("class " + Hex(Get(p + 16)) + " = " + created);
             break;
         }
-    } else if (number == 2 && name.size() >= 9 && name.compare(name.size() - 9, 9, "::Context") == 0) {
+    } else if (kind->what == FORWARD) {
         // ForwardMessage: the PC waits for its own message to come back
         if (size < 20 || !Blob(p, size, 16, &blob)) ok = false;
         else SendBuffer(Get(p + 12), blob);
-    } else if (name == "DataBuffer" && number == 0) {
+    } else if (kind->what == REGISTER_OWNER) {
         // RegisterOwner: object, context
         if (size < 20) ok = false;
         else m_owners[subject] = std::make_pair(Get(p + 12), Get(p + 16));
-    } else if (name == CLASS_PREFIX "Rasterizer" && number == 0) {
+    } else if (kind->what == LOAD_IMAGE) {
         // LoadRawImage: surface, buffer and more
         if (size < 20) ok = false;
         else {
             found = m_data.find(Get(p + 16));
-            for (i = 0; i < SINKS && found != m_data.end(); i++)
-                if (m_sinks[i] != NULL) m_sinks[i]->OnImage(SplashArgs(p, size, m_big), found->second);
+            if (found != m_data.end()) {
+                m_dataBytes -= found->second.size();
+                for (i = 0; i < SINKS; i++)
+                    if (m_sinks[i] != NULL) m_sinks[i]->OnImage(SplashArgs(p, size, m_big), found->second);
+                m_dataBytes += found->second.size();
+            }
             Consumed(Get(p + 16));
         }
-    } else if (name == CLASS_PREFIX "SoundBuffer" && number == 0) {
+    } else if (kind->what == LOAD_SOUND) {
         // LoadSoundData: buffer
         if (size < 16) ok = false;
         else {
@@ -400,8 +439,8 @@ bool Splash::Message(const char *p, size_t size, int depth)
             Consumed(Get(p + 12));
         }
     } else {
-        for (i = 0; i < sizeof(s_factories) / sizeof(s_factories[0]) && ok; i++) {
-            if (name != s_factories[i].name || number < s_factories[i].first || number > s_factories[i].last) continue;
+        if (kind->factory >= 0) {
+            i = kind->factory;
             if (size < s_factories[i].position + 4) ok = false;
             else {
                 id = Get(p + s_factories[i].position);

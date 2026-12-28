@@ -54,7 +54,7 @@ public:
     virtual void OnCreate(unsigned long id, const std::string &name);
     virtual void OnDestroy(unsigned long id);
     virtual void OnMessage(const std::string &name, long number, unsigned long subject, const SplashArgs &args);
-    virtual void OnImage(const SplashArgs &args, const std::string &data);
+    virtual void OnImage(const SplashArgs &args, std::string &data);
 
     // Moves the animations to the given time (any clock in milliseconds).
     // True if one is still running, so that another frame is needed.
@@ -79,7 +79,7 @@ public:
     bool VideoArea(RasterRect *area, RasterRect *source) const
         { *area = m_videoArea; *source = m_videoSource; return !m_videoArea.Empty(); }
 
-    void SetOverlay(RasterOverlay *overlay) { m_overlay = overlay; }    // asked for every frame; NULL: none
+    void SetOverlay(RasterOverlay *overlay) { m_overlay = overlay; }  // asked for every frame; NULL: none
 
     // The tree as text, for diagnosis: what is drawn, where, and what hides it
     std::string Describe() const;
@@ -106,9 +106,10 @@ private:
     void Apply(SceneAnimation *a, float seconds);
     void Describe(const SceneVisual *v, int depth, std::string *text) const;
     void MakeItems(int width, int height);
+    RasterItem &NewItem();
     void DrawAreas(RasterFrame *frame, const std::vector<RasterRect> &areas);
     void Collect(const SceneVisual *v, const SceneMatrix &parent, float alpha,
-        std::vector<RasterGradient> *gradients, int depth);
+        std::vector<RasterGradient> *gradients, int depth, bool same);
 
     Splash *m_splash;
     SplashHost *m_host;
@@ -128,6 +129,12 @@ private:
     float m_eye;                            // distance of the viewer, 1 = half the height of the screen
     unsigned long m_background, m_drawnBackground, m_now;
     size_t m_imageBytes;
+    size_t m_used;                          // while collecting: valid part of m_items
+    RasterItem m_whole;
+    std::vector<RasterItem> m_extra;        // of the overlay
+    bool m_all;                             // nothing of the frame before can be used
+    bool m_overlaid;                        // m_items has some of the overlay
+    unsigned long m_frame, m_blocked;       // while collecting: number of what others depend on
 };
 
 #endif

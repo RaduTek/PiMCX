@@ -38,7 +38,7 @@ public:
     virtual void OnCreate(unsigned long, const std::string &) {}
     virtual void OnDestroy(unsigned long id);
     virtual void OnMessage(const std::string &name, long number, unsigned long subject, const SplashArgs &args);
-    virtual void OnImage(const SplashArgs &, const std::string &) {}
+    virtual void OnImage(const SplashArgs &, std::string &) {}
     virtual void OnSoundData(unsigned long subject, const SplashArgs &args, const std::string &data);
 
 private:
